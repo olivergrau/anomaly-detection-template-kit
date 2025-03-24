@@ -6,12 +6,12 @@ A hands-on, premium-quality notebook series to teach practical anomaly detection
 
 ## 📚 Notebooks Included
 
-| Notebook | Topic |
-|----------|-------|
-| `1_Autoencoders with PyTorch.ipynb` | What are autoencoders? Why they work for anomaly detection |
-| `2_X.ipynb` | X |
-| `3_Y.ipynb` | Y |
-| `4_Z.ipynb` | Z |
+| Notebook | Topic                                          |
+|----------|------------------------------------------------|
+| `1_Autoencoders with PyTorch.ipynb` | Development of a complete autoencoder solution |
+| `2_X.ipynb` | X                                              |
+| `3_Y.ipynb` | Y                                              |
+| `4_Z.ipynb` | Z                                              |
 
 ---
 
@@ -29,7 +29,7 @@ A hands-on, premium-quality notebook series to teach practical anomaly detection
 
 ```bash
 # Clone this repository
-git clone https://github.com/yourusername/anomaly-detection-notebook-series.git
+git clone https://github.com/olivergrau/anomaly-detection-notebook-series.git
 cd anomaly-detection-notebook-series
 
 # Create environment and install dependencies
