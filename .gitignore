@@ -173,6 +173,9 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 
+notebooks/latent_dim_sweep_models/
+
+monitor_snapshots/
 processed_patches/
 datasets/
 .idea/

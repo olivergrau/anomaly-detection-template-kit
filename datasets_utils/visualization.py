@@ -1,7 +1,76 @@
-﻿import matplotlib.pyplot as plt
-import numpy as np
-import torchvision.utils as vutils
+﻿import torchvision.utils as vutils
 
+import matplotlib.pyplot as plt
+import torch
+import numpy as np
+
+def visualize_error_overlay(
+        inputs: torch.Tensor,
+        reconstructions: torch.Tensor,
+        n: int = 4,
+        alpha: float = 0.5
+):
+    """
+    Visualizes original images with overlaid error heatmaps.
+
+    Args:
+        inputs (Tensor): Original images, shape (B, 1, H, W)
+        reconstructions (Tensor): Reconstructed images, shape (B, 1, H, W)
+        n (int): Number of examples to show
+        alpha (float): Transparency of the heatmap overlay
+    """
+    inputs = inputs[:n].cpu()
+    reconstructions = reconstructions[:n].cpu()
+    errors = torch.abs(inputs - reconstructions)
+
+    fig, axs = plt.subplots(1, n, figsize=(3 * n, 3))
+    if n == 1:
+        axs = [axs]
+
+    for i in range(n):
+        base_img = inputs[i].squeeze().numpy()
+        heatmap = errors[i].squeeze().numpy()
+
+        axs[i].imshow(base_img, cmap='gray')
+        axs[i].imshow(heatmap, cmap='hot', alpha=alpha)
+        axs[i].set_title(f"Overlay {i+1}")
+        axs[i].axis('off')
+
+    plt.tight_layout()
+    plt.show()
+
+def visualize_reconstruction_errors(
+        inputs: torch.Tensor,
+        reconstructions: torch.Tensor,
+        n: int = 4
+):
+    """
+    Visualizes original images, reconstructions, and error heatmaps side by side.
+
+    Args:
+        inputs (Tensor): Original images, shape (B, 1, H, W)
+        reconstructions (Tensor): Reconstructed images, shape (B, 1, H, W)
+        n (int): Number of examples to show
+    """
+    inputs = inputs[:n].cpu()
+    reconstructions = reconstructions[:n].cpu()
+    errors = torch.abs(inputs - reconstructions)
+
+    fig, axs = plt.subplots(n, 3, figsize=(10, 3 * n))
+
+    for i in range(n):
+        axs[i, 0].imshow(inputs[i].squeeze(), cmap='gray')
+        axs[i, 0].set_title("Original")
+        axs[i, 1].imshow(reconstructions[i].squeeze(), cmap='gray')
+        axs[i, 1].set_title("Reconstruction")
+        axs[i, 2].imshow(errors[i].squeeze(), cmap='hot')
+        axs[i, 2].set_title("Error Heatmap")
+
+        for ax in axs[i]:
+            ax.axis('off')
+
+    plt.tight_layout()
+    plt.show()
 
 def show_test_batch(images, masks, labels, n=4):
     """

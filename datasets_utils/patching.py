@@ -44,6 +44,21 @@ def list_image_files_recursively(folder: str) -> List[str]:
                 image_files.append(os.path.join(root, file))
     return image_files
 
+import os
+import cv2
+from typing import Tuple
+from pathlib import Path
+import re
+
+def extract_fabric_code(filename: str) -> str:
+    """
+    Extracts the fabric code (ff) from filenames in the format: nnnn_ddd_ff.png
+    """
+    match = re.match(r"^\d+_\d+_(\d+)\.png$", filename)
+    if match:
+        return match.group(1).zfill(5)
+    else:
+        return "xxxxx"  # fallback if pattern doesn't match
 
 def process_and_save_patches(
         input_folder: str,
@@ -52,13 +67,8 @@ def process_and_save_patches(
         prefix: str = "patch"
 ):
     """
-    Processes all images in a folder (including subfolders): crops and tiles them into patches, then saves to disk.
-
-    Args:
-        input_folder (str): Path to input images (can contain subfolders)
-        output_folder (str): Where to save the resulting patches
-        patch_size (Tuple[int, int], optional): (height, width) of patches. Defaults to (256, 256).
-        prefix (str, optional): Prefix for saved patch filenames. Defaults to "patch".
+    Processes all images in a folder (including subfolders): crops and tiles them into patches,
+    saves them into a mirrored folder structure, and preserves fabric codes in filenames.
     """
     os.makedirs(output_folder, exist_ok=True)
     image_paths = list_image_files_recursively(input_folder)
@@ -70,12 +80,23 @@ def process_and_save_patches(
             print(f"Skipping unreadable file: {img_path}")
             continue
 
+        # Get relative subfolder path
+        relative_path = os.path.relpath(img_path, input_folder)
+        relative_folder = os.path.dirname(relative_path)
+        full_output_folder = os.path.join(output_folder, relative_folder)
+        os.makedirs(full_output_folder, exist_ok=True)
+
+        # Extract fabric code from filename
+        filename = os.path.basename(img_path)
+        fabric_code = extract_fabric_code(filename)
+
+        # Crop and patch
         cropped = crop_fabric_region(img, crop_offset=100)
         patches = extract_patches(cropped, patch_size)
 
         for i, patch in enumerate(patches):
-            filename = f"{prefix}_{patch_counter:05d}.png"
-            save_path = os.path.join(output_folder, filename)
+            patch_filename = f"{prefix}_{fabric_code}_{patch_counter:05d}.png"
+            save_path = os.path.join(full_output_folder, patch_filename)
             cv2.imwrite(save_path, patch)
             patch_counter += 1
 
