@@ -1,9 +1,165 @@
 ﻿import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
+
+DEBUG = False
+
+class SEBlock(nn.Module):
+    """
+    Squeeze-and-Excitation block.
+    Reduces channel-wise redundancy by adaptively recalibrating feature responses.
+    """
+    def __init__(self, channel, reduction=16):
+        super(SEBlock, self).__init__()
+        self.avg_pool = nn.AdaptiveAvgPool2d(1)
+        self.fc = nn.Sequential(
+            nn.Linear(channel, channel // reduction, bias=False),
+            nn.ReLU(inplace=True),
+            nn.Linear(channel // reduction, channel, bias=False),
+            nn.Sigmoid()
+        )
+
+    def forward(self, x):
+        b, c, _, _ = x.size()
+        # Squeeze: global average pooling
+        y = self.avg_pool(x).view(b, c)
+        # Excitation: fully connected bottleneck and expansion
+        y = self.fc(y).view(b, c, 1, 1)
+        return x * y
+
+class AitexVAEv4(nn.Module):
+    def __init__(self, in_channels=1, latent_dim=32, img_size=256, dropout_p=0.2, use_attention=False):
+        """
+        A VAE variant for AITEX anomaly detection.
+        
+        Changes from v3:
+          - Strengthened decoder: maps the latent vector to a 256-channel feature map, then upsamples in 4 stages.
+          - Adds an intermediate bottleneck with BatchNorm between the flattened encoder output and the latent space,
+            which helps scale down the large activation values and stabilizes the KL loss.
+          - Optionally adds an SE attention block at the bottleneck before decoding.
+        
+        Args:
+            in_channels (int): Number of image channels.
+            latent_dim (int): Dimensionality of the latent space.
+            img_size (int): Input image size (assumed square).
+            dropout_p (float): Dropout probability for the encoder layers.
+            use_attention (bool): If True, add an SE attention block at the bottleneck.
+        """
+        super(AitexVAEv4, self).__init__()
+        self.in_channels = in_channels
+        self.latent_dim = latent_dim
+        self.img_size = img_size
+        self.use_attention = use_attention
+        self.forward_count = 0
+
+        # --- Build Encoder ---
+        # Fixed architecture: in_channels -> 32 -> 64 -> 128 -> 256
+        self.encoder = nn.Sequential(
+            # Stage 1: in_channels -> 32
+            nn.Conv2d(in_channels, 32, kernel_size=3, stride=2, padding=1),
+            nn.ReLU(),
+            nn.Dropout2d(dropout_p),
+
+            # Stage 2: 32 -> 64
+            nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),
+            nn.ReLU(),
+            nn.Dropout2d(dropout_p),
+
+            # Stage 3: 64 -> 128
+            nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1),
+            nn.ReLU(),
+            nn.Dropout2d(dropout_p),
+
+            # Stage 4: 128 -> 256
+            nn.Conv2d(128, 256, kernel_size=3, stride=2, padding=1),
+            nn.ReLU(),
+            nn.Dropout2d(dropout_p),
+
+            nn.Flatten()  # Flatten for fully connected layers
+        )
+
+        # With 4 conv layers (stride=2 each), the spatial dimensions shrink by 16.
+        self.feature_map_size = img_size // 16  # e.g., 256//16 = 16
+        
+        # The flattened feature map dimension: 256 * (feature_map_size^2)
+        self.feature_map_dim = 256 * (self.feature_map_size ** 2)  # 256*16*16 = 65536
+
+        # --- Intermediate Bottleneck ---
+        # Reduce the huge flattened vector to a smaller representation.
+        self.fc_intermediate = nn.Linear(self.feature_map_dim, 1024)
+        self.bn_intermediate = nn.BatchNorm1d(1024)
+
+        # Latent space mapping: produce mean and log variance from the 1024-dim vector.
+        self.fc_mu = nn.Linear(1024, latent_dim)
+        self.fc_logvar = nn.Linear(1024, latent_dim)
+
+        # --- Build Decoder ---
+        # Map latent vector to a feature map with more channels (256) to strengthen the decoder.
+        self.fc_dec = nn.Linear(latent_dim, 256 * (self.feature_map_size ** 2))
+
+        # Decoder: 4 upsampling stages using transposed convolutions.
+        # Each stage doubles the spatial dimensions.
+        self.decoder = nn.Sequential(
+            nn.Unflatten(1, (256, self.feature_map_size, self.feature_map_size)),
+            # Optionally insert an attention block at the bottleneck:
+            SEBlock(256) if self.use_attention else nn.Identity(),
+
+            # Upsample: 256 -> 128 (16x16 -> 32x32)
+            nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1),
+            #nn.BatchNorm2d(128), # batch norm destabilizes the KL loss
+            nn.ReLU(inplace=True),
+
+            # Upsample: 128 -> 64 (32x32 -> 64x64)
+            nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1),
+            #nn.BatchNorm2d(64), # batch norm destabilizes the KL loss
+            nn.ReLU(inplace=True),
+
+            # Upsample: 64 -> 32 (64x64 -> 128x128)
+            nn.ConvTranspose2d(64, 32, kernel_size=4, stride=2, padding=1),
+            #nn.BatchNorm2d(32), # batch norm destabilizes the KL loss
+            nn.ReLU(inplace=True),
+
+            # Upsample: 32 -> in_channels (128x128 -> 256x256)
+            nn.ConvTranspose2d(32, in_channels, kernel_size=4, stride=2, padding=1)
+            # No final activation (like Sigmoid) here because you're using MSE/Freq losses.
+        )
+
+    def reparameterize(self, mu, logvar):
+        """Reparameterization trick: sample from N(mu, var)."""
+        std = torch.exp(0.5 * logvar)
+        eps = torch.randn_like(std)
+        
+        return mu + eps * std
+
+    def forward(self, x):
+        # Encode the input image.
+        encoded = self.encoder(x)
+        # Pass through the intermediate bottleneck.
+        intermediate = F.relu(self.bn_intermediate(self.fc_intermediate(encoded)))
+        mu = self.fc_mu(intermediate)
+        logvar = self.fc_logvar(intermediate)
+        logvar = torch.clamp(logvar, min=-10, max=10)
+        
+        if DEBUG and self.forward_count % 20 == 0:
+            # Print stats every 20 forward passes.
+            print("Forward pass count: {}".format(self.forward_count))
+            print(f"shape of mu and logvar: {mu.shape}, {logvar.shape}")
+            print("Intermediate bottleneck stats: mean={:.3f}, std={:.3f}".format(intermediate.mean().item(), intermediate.std().item()))
+            print("mu stats: mean={:.3f}, std={:.3f}".format(mu.mean().item(), mu.std().item()))
+            print("logvar stats: mean={:.3f}, std={:.3f}".format(logvar.mean().item(), logvar.std().item()))
+            print("Latent vector stats: mean={:.3f}, std={:.3f}".format(mu.mean().item(), torch.exp(0.5 * logvar).std().item()))
+        
+        # Sample latent vector using the reparameterization trick.
+        z = self.reparameterize(mu, logvar)
+
+        # Decode the latent vector back to image space.
+        dec_input = self.fc_dec(z)
+        x_recon = self.decoder(dec_input)
+        
+        self.forward_count += 1
+        
+        return x_recon, mu, logvar
+
 
 class AitexVAEv3(nn.Module):
     def __init__(self, in_channels=1, latent_dim=32, img_size=256, dropout_p=0.2):
