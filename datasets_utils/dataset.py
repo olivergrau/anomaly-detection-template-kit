@@ -2,7 +2,7 @@
 from typing import Optional, Literal
 from torch.utils.data import Dataset
 from torchvision import transforms
-from PIL import Image
+from PIL import Image, ImageOps  # Import ImageOps for histogram equalization
 
 class FabricPatchDataset(Dataset):
     def __init__(
@@ -13,7 +13,9 @@ class FabricPatchDataset(Dataset):
             normalize: Literal["zero-one", "z-norm"] = "zero-one",
             augment: bool = False,
             image_size: Optional[int] = None,
-            fabric_code: Optional[str] = None
+            fabric_code: Optional[str] = None,
+            use_histogram_equalization: bool = False,
+            repeat_3_channels: bool = False,
     ):
         """
         PyTorch Dataset for anomaly detection patch images with fabric code filtering.
@@ -33,7 +35,9 @@ class FabricPatchDataset(Dataset):
         self.augment = augment
         self.image_size = image_size
         self.fabric_code = fabric_code
-
+        self.use_histogram_equalization = use_histogram_equalization
+        self.repeat_3_channels = repeat_3_channels
+        
         # Load and sort all image files
         all_image_files = sorted([
             os.path.join(root, fname)
@@ -69,25 +73,46 @@ class FabricPatchDataset(Dataset):
         self.transform_mask = transforms.ToTensor()  # Only convert mask to tensor
 
     def _build_image_transforms(self):
+        import numpy as np
+        import cv2
+    
+        def apply_clahe(pil_img):
+            """Apply CLAHE to a PIL grayscale image using OpenCV"""
+            img_np = np.array(pil_img)
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+            equalized_np = clahe.apply(img_np)
+            return Image.fromarray(equalized_np)
+    
         tfms = []
-
+    
         if self.image_size:
             tfms.append(transforms.Resize((self.image_size, self.image_size)))
-        tfms.append(transforms.Grayscale(num_output_channels=1))
-        tfms.append(transforms.ToTensor())  # Converts image to tensor with values [0, 1]
 
+        tfms.append(transforms.Grayscale(num_output_channels=1))
+        
+        # Apply CLAHE instead of global histogram equalization
+        if self.use_histogram_equalization:
+            tfms.append(transforms.Lambda(apply_clahe))
+            
+        # Convert image to grayscale
+        if self.repeat_3_channels:
+            tfms.append(transforms.Grayscale(num_output_channels=3))
+        
+        # Convert image to tensor
+        tfms.append(transforms.ToTensor())
+    
         if self.normalize == 'z-norm':
             tfms.append(transforms.Normalize(mean=[0.5], std=[0.5]))
-
+    
         if self.augment and self.mode == 'train':
             aug = transforms.RandomApply([
                 transforms.RandomHorizontalFlip(p=0.5),
-                transforms.RandomVerticalFlip(p=0.2),
-                # ToDo: Optionally, add more augmentations here (rotation, brightness)
+                # Add other augmentations here if needed
             ], p=0.7)
             tfms = [aug] + tfms
-
+    
         return transforms.Compose(tfms)
+
 
     def __len__(self):
         return len(self.image_paths)
@@ -105,5 +130,5 @@ class FabricPatchDataset(Dataset):
         mask = Image.open(mask_path)
         y_mask = self.transform_mask(mask)  # remains in [0, 1]
         y_patch = int(y_mask.max() > 0)  # binary label: defect present if any pixel > 0
-        
-        return x, y_mask, y_patch
+
+        return x, y_mask, y_patch, os.path.basename(img_path), idx

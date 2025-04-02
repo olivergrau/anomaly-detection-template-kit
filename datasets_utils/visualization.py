@@ -72,7 +72,7 @@ def visualize_reconstruction_errors(
     plt.tight_layout()
     plt.show()
 
-def show_test_batch(images, masks, labels, n=4):
+def show_test_batch(images, masks, labels, n=4, grayscale=True):
     """
     Visualize a batch of test images with their masks and binary labels.
     
@@ -88,10 +88,22 @@ def show_test_batch(images, masks, labels, n=4):
 
     fig, axs = plt.subplots(n, 2, figsize=(6, 3 * n))
     for i in range(n):
-        axs[i, 0].imshow(images[i].squeeze().numpy(), cmap='gray')
-        axs[i, 0].set_title(f"Image Patch [{labels[i].item()}]")
-        axs[i, 1].imshow(masks[i].squeeze().numpy(), cmap='gray')
-        axs[i, 1].set_title("Ground Truth Mask")
+        if grayscale:
+            axs[i, 0].imshow(images[i].squeeze().numpy(), cmap='gray')
+            axs[i, 0].set_title(f"Image Patch [{labels[i].item()}]")
+            axs[i, 1].imshow(masks[i].squeeze().numpy(), cmap='gray')
+            axs[i, 1].set_title("Ground Truth Mask")
+            for ax in axs[i]:
+                ax.axis('off')
+        else:
+            img = images[i][0].cpu().numpy()  # take channel 0 (all 3 are the same if repeated)
+            mask = masks[i][0].cpu().numpy()
+    
+            axs[i, 0].imshow(img, cmap='gray')
+            axs[i, 0].set_title(f"Image Patch [{labels[i].item()}]")
+            axs[i, 1].imshow(mask, cmap='gray')
+            axs[i, 1].set_title("Ground Truth Mask")
+
         for ax in axs[i]:
             ax.axis('off')
     plt.tight_layout()
