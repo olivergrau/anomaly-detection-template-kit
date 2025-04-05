@@ -179,3 +179,13 @@ monitor_snapshots/
 processed_patches/
 datasets/
 .idea/
+notebooks/03_draem/checkpoints/
+notebooks/03_draem/normal_data/
+notebooks/03_draem/validation_patches/
+notebooks/03_draem/runs/
+notebooks/03_draem/val_preds/
+saved_weights/
+notebooks/02_patch_core/downloaded_weights/
+notebooks/02_patch_core/memory_bank/
+notebooks/02_patch_core/results/
+notebooks/01_vae/latent_dim_sweep_models/
