@@ -108,3 +108,56 @@ def show_draem_batch(dataset, n: int = 4):
 
     plt.tight_layout()
     plt.show()
+
+def show_draem_batch_horizontal(dataset, n: int = 4):
+    """
+    Displays n samples from the DRÆM dataset row-wise:
+    Each row contains:
+    - Original | Corrupted | Mask | Overlay
+
+    Args:
+        dataset (DRAEMDataset): The dataset instance.
+        n (int): Number of samples to display.
+    """
+    from torch.utils.data import DataLoader
+    import matplotlib.pyplot as plt
+
+    loader = DataLoader(dataset, batch_size=n, shuffle=True)
+    orig, corrupted, mask = next(iter(loader))  # one batch
+
+    plt.figure(figsize=(4 * 4, n * 3))  # 4 columns, n rows
+
+    for i in range(n):
+        # Original
+        plt.subplot(n, 4, i * 4 + 1)
+        plt.imshow(orig[i].squeeze().cpu(), cmap="gray")
+        plt.title("Original")
+        plt.axis("off")
+
+        # Corrupted
+        plt.subplot(n, 4, i * 4 + 2)
+        plt.imshow(corrupted[i].squeeze().cpu(), cmap="gray")
+        plt.title("Corrupted")
+        plt.axis("off")
+
+        # Mask
+        plt.subplot(n, 4, i * 4 + 3)
+        plt.imshow(mask[i].squeeze().cpu(), cmap="hot")
+        plt.title("Mask")
+        plt.axis("off")
+
+        # Overlay
+        plt.subplot(n, 4, i * 4 + 4)
+        corrupted_img = corrupted[i].squeeze().cpu().numpy()
+        mask_img = mask[i].squeeze().cpu().numpy()
+
+        # Normalize corrupted to [0, 1]
+        corrupted_img = (corrupted_img - corrupted_img.min()) / (corrupted_img.ptp() + 1e-6)
+
+        plt.imshow(corrupted_img, cmap="gray")
+        plt.imshow(mask_img, cmap="jet", alpha=0.4)
+        plt.title("Overlay")
+        plt.axis("off")
+
+    plt.tight_layout()
+    plt.show()

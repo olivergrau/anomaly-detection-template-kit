@@ -189,3 +189,5 @@ notebooks/02_patch_core/downloaded_weights/
 notebooks/02_patch_core/memory_bank/
 notebooks/02_patch_core/results/
 notebooks/01_vae/latent_dim_sweep_models/
+checkpoints/
+runs/

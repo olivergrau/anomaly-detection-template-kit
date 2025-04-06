@@ -1,11 +1,41 @@
 ﻿import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from pytorch_msssim import ssim
+
+class MSESSIMLoss(nn.Module):
+    def __init__(self, mse_weight=0.5, ssim_weight=0.5, return_components=True, data_range=1.0):
+        """
+        Combines MSE Loss and SSIM Loss for image reconstruction tasks.
+
+        Args:
+            mse_weight (float): Weight for MSE loss.
+            ssim_weight (float): Weight for SSIM loss.
+            return_components (bool): If True, returns (combined, mse, ssim)
+            data_range (float): Value range of images (1.0 if normalized [0,1])
+        """
+        super().__init__()
+        self.mse_weight = mse_weight
+        self.ssim_weight = ssim_weight
+        self.return_components = return_components
+        self.data_range = data_range
+
+    def forward(self, inputs, targets):
+        mse = F.mse_loss(inputs, targets)
+        ssim_val = ssim(inputs, targets, data_range=self.data_range, size_average=True)
+        ssim_loss = 1 - ssim_val  # SSIM is similarity; we want a loss
+
+        combined = self.mse_weight * mse + self.ssim_weight * ssim_loss
+
+        if self.return_components:
+            return combined, mse, ssim_loss
+        else:
+            return combined
 
 class BCEFocalLoss(nn.Module):
     def __init__(self, alpha=0.8, gamma=2.0, bce_weight=0.5, focal_weight=0.5, return_components=True):
         """
-        Combines Binary Cross Entropy (BCE) and Focal Loss.
+        Combines Binary Cross Entropy (BCE) and Focal Loss (for the segmentation network).
         
         Args:
             alpha (float): Alpha for Focal Loss (foreground emphasis).

@@ -1,20 +1,157 @@
-﻿import numpy as np
-import cv2
-import random
-from scipy.ndimage import gaussian_filter, map_coordinates
-from skimage.draw import disk
-import torch
-from typing import Tuple, Optional
+﻿from typing import Tuple, Optional
 from scipy.ndimage import sobel
 from numpy.fft import fft2, ifft2, fftshift, ifftshift
 from skimage.util import random_noise
-from typing import Tuple
-import numpy as np
 import random
-import torch
 from scipy.ndimage import gaussian_filter, map_coordinates
 from skimage.draw import disk
+import numpy as np
+import torch
 import cv2
+from scipy.ndimage import label
+from typing import Tuple
+
+def generate_perlin_noise_2d(shape: Tuple[int, int], res: Tuple[int, int], seed: int = None) -> np.ndarray:
+    # Fade function as defined by Ken Perlin
+    def fade(t):
+        return 6 * t**5 - 15 * t**4 + 10 * t**3
+
+    if seed is not None:
+        np.random.seed(seed)
+
+    H, W = shape
+    res_y, res_x = res
+    # Create coordinate grid scaled to the noise resolution
+    ys = np.linspace(0, res_y, H, endpoint=False)
+    xs = np.linspace(0, res_x, W, endpoint=False)
+    xs, ys = np.meshgrid(xs, ys)
+    # Integer parts of the coordinates
+    x0 = xs.astype(int)
+    y0 = ys.astype(int)
+    # Fractional parts
+    xf = xs - x0
+    yf = ys - y0
+    # Apply the fade function to the fractional parts
+    u = fade(xf)
+    v = fade(yf)
+
+    # Generate a grid of random gradient vectors at each grid point
+    gradients = np.random.rand(res_y + 1, res_x + 1, 2) * 2 - 1
+    # Normalize gradients to unit vectors
+    norms = np.sqrt(gradients[:,:,0]**2 + gradients[:,:,1]**2)
+    gradients[:,:,0] /= norms
+    gradients[:,:,1] /= norms
+
+    # Dot product between the gradient and the distance vector
+    def dot(ix, iy, x, y):
+        return gradients[iy, ix, 0] * x + gradients[iy, ix, 1] * y
+
+    n00 = dot(x0,     y0,     xf,     yf)
+    n10 = dot(x0 + 1, y0,     xf - 1, yf)
+    n01 = dot(x0,     y0 + 1, xf,     yf - 1)
+    n11 = dot(x0 + 1, y0 + 1, xf - 1, yf - 1)
+
+    # Bilinear interpolation using the fade curves
+    nx0 = (1 - u) * n00 + u * n10
+    nx1 = (1 - u) * n01 + u * n11
+    nxy = (1 - v) * nx0 + v * nx1
+    return nxy
+
+def apply_perlin_blob_anomaly(x: torch.Tensor,
+                              num_blobs: int = 3,
+                              scale: int = 6,
+                              threshold: float = 0.5,
+                              blend_alpha: float = 0.7,
+                              noise_type: str = 'gaussian',
+                              seed: int = None) -> Tuple[np.ndarray, np.ndarray]:
+    # Convert input tensor to a single-channel numpy array [H, W]
+    img = x.squeeze().cpu().numpy()
+    H, W = img.shape
+    corrupted = img.copy()
+
+    # Decide resolution for Perlin noise generation
+    if scale > 0:
+        res_H = max(1, H // scale)
+        res_W = max(1, W // scale)
+    else:
+        res_H, res_W = max(1, H // 4), max(1, W // 4)
+
+    # Generate Perlin noise
+    noise = generate_perlin_noise_2d((H, W), (res_H, res_W), seed=seed)
+
+    # Optionally, add extra noise texture inside the blob if not using gaussian-like Perlin noise
+    if noise_type != 'gaussian':
+        # For example, add uniform noise modulation (here you can adjust as needed)
+        noise += np.random.uniform(0, 1, size=(H, W))
+
+    # Normalize noise to [0, 1]
+    noise_norm = (noise - noise.min()) / (noise.max() - noise.min() + 1e-8)
+
+    # Create initial blob mask by thresholding the noise
+    blob_mask = (noise_norm > threshold).astype(np.uint8)
+
+    # If there are more connected components than desired, keep only the largest ones.
+    labeled, num_features = label(blob_mask)
+    if num_features > num_blobs:
+        sizes = np.bincount(labeled.ravel())
+        sizes[0] = 0  # ignore background
+        largest_labels = np.argsort(sizes)[::-1][:num_blobs]
+        blob_mask = np.isin(labeled, largest_labels).astype(np.uint8)
+
+    # Blend the Perlin noise into the image where the blob mask is active.
+    corrupted[blob_mask == 1] = (blend_alpha * noise_norm[blob_mask == 1] +
+                                 (1 - blend_alpha) * corrupted[blob_mask == 1])
+
+    return corrupted.astype(np.float32), blob_mask.astype(np.float32)
+
+
+def apply_perlin_blob_anomaly_without_lib(x: torch.Tensor,
+                              num_blobs: int = 3,
+                              scale: int = 6,
+                              threshold: float = 0.5,
+                              blend_alpha: float = 0.7,
+                              noise_type: str = 'gaussian',
+                              seed: int = None) -> Tuple[np.ndarray, np.ndarray]:
+    
+    img = x.squeeze().cpu().numpy()  # shape: (H, W)
+    H, W = img.shape
+
+    corrupted = img.copy()
+    mask = np.zeros_like(img, dtype=np.uint8)
+
+    if scale > 0:
+        res_H, res_W = max(1, H // scale), max(1, W // scale)
+    else:
+        res_H, res_W = max(1, H // 4), max(1, W // 4)
+
+    if seed is not None:
+        np.random.seed(seed)
+
+    if noise_type == 'gaussian':
+        low_res_noise = np.random.normal(loc=0.5, scale=0.3, size=(res_H, res_W))
+        low_res_noise = np.clip(low_res_noise, 0, 1)
+    else:
+        low_res_noise = np.random.uniform(0, 1, size=(res_H, res_W))
+
+    noise_full = cv2.resize(low_res_noise, (W, H), interpolation=cv2.INTER_LINEAR)
+    noise_full = cv2.GaussianBlur(noise_full, (3, 3), 0)
+    noise_norm = (noise_full - noise_full.min()) / (noise_full.max() - noise_full.min() + 1e-8)
+
+    blob_mask = (noise_norm > threshold).astype(np.uint8)
+
+    labeled, num_features = label(blob_mask)
+    if num_features > num_blobs:
+        sizes = np.bincount(labeled.ravel())
+        sizes[0] = 0  # ignore background
+        largest_labels = np.argsort(sizes)[::-1][:num_blobs]
+        blob_mask = np.isin(labeled, largest_labels).astype(np.uint8)
+
+    corrupted[blob_mask == 1] = blend_alpha * noise_norm[blob_mask == 1] + (1 - blend_alpha) * corrupted[blob_mask == 1]
+
+    return corrupted.astype(np.float32), blob_mask.astype(np.float32)
+
+
+
 
 def apply_curvy_line_anomaly(x: torch.Tensor,
                              num_lines: int = 3,

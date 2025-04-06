@@ -29,6 +29,8 @@ class EarlyStopping:
             self.counter = 0
         else:
             self.counter += 1
+            if self.verbose:
+                print(f"⏳ Early stopping counter: {self.counter}/{self.patience} epochs without improvement.")
             if self.counter >= self.patience:
                 self.should_stop = True
                 if self.verbose:
