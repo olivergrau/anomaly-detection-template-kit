@@ -109,6 +109,55 @@ def show_draem_batch(dataset, n: int = 4):
     plt.tight_layout()
     plt.show()
 
+def show_fabric_patch_batch_horizontal(dataset, n: int = 4, only_defect: bool = False):
+    """
+    Displays n samples from the FabricPatchDataset (or similar) in horizontal layout.
+    Each row contains:
+    - Original | Mask
+
+    Args:
+        dataset (Dataset): The dataset instance.
+        n (int): Number of samples to display.
+        only_defected (bool): Whether to filter only patches with label == 1.
+    """
+    import matplotlib.pyplot as plt
+    from torch.utils.data import DataLoader
+    import torch
+
+    # Use batch_size=1 to allow fine-grained filtering
+    loader = DataLoader(dataset, batch_size=1, shuffle=True)
+
+    samples = []
+    for batch in loader:
+        x, y_mask, y_patch, _, _ = batch
+        if only_defect and y_patch.item() != 1:
+            continue
+        samples.append((x.squeeze(), y_mask.squeeze()))
+        if len(samples) >= n:
+            break
+
+    if not samples:
+        print("⚠️ No defect samples found in the dataset.")
+        return
+
+    plt.figure(figsize=(8, 3 * len(samples)))  # 2 columns: original + mask
+    for i, (orig, mask) in enumerate(samples):
+        # Original
+        plt.subplot(len(samples), 2, i * 2 + 1)
+        plt.imshow(orig.cpu(), cmap="gray")
+        plt.title("Original")
+        plt.axis("off")
+
+        # Mask
+        plt.subplot(len(samples), 2, i * 2 + 2)
+        plt.imshow(mask.cpu(), cmap="hot")
+        plt.title("Mask")
+        plt.axis("off")
+
+    plt.tight_layout()
+    plt.show()
+
+
 def show_draem_batch_horizontal(dataset, n: int = 4):
     """
     Displays n samples from the DRÆM dataset row-wise:

@@ -2,6 +2,48 @@
 import torch.nn as nn
 import torch.nn.functional as F
 from pytorch_msssim import ssim
+import torchvision.models as models
+import torch
+
+def fft_loss(pred, target):
+    """
+    Computes L1 loss between magnitude spectra (real-only) to avoid complex gradients.
+    """
+    # Ensure float and contiguous for safety
+    pred = pred.float().contiguous()
+    target = target.float().contiguous()
+
+    # Apply FFT
+    pred_fft = torch.fft.fft2(pred)
+    target_fft = torch.fft.fft2(target)
+
+    # Convert to magnitude squared (guaranteed real)
+    pred_mag = torch.real(pred_fft * torch.conj(pred_fft))
+    target_mag = torch.real(target_fft * torch.conj(target_fft))
+
+    # Stabilize with log1p
+    pred_log = torch.log1p(pred_mag)
+    target_log = torch.log1p(target_mag)
+
+    # Final real-valued L1 loss
+    return torch.mean(torch.abs(pred_log - target_log))
+
+
+class FFTMSESSIMLoss(nn.Module):
+    def __init__(self, msessim_weight=0.7, fft_weight=0.3, mse_weight=0.8, ssim_weight=0.2):
+        super().__init__()
+        from models.draem.model import MSESSIMLoss
+        
+        self.msessim = MSESSIMLoss(mse_weight=mse_weight, ssim_weight=ssim_weight, return_components=True)
+        self.fft_weight = fft_weight
+        self.msessim_weight = msessim_weight
+
+    def forward(self, pred, target):
+        loss_pixel, mse, ssim = self.msessim(pred, target)
+        loss_freq = fft_loss(pred, target)
+        
+        return self.msessim_weight * loss_pixel + self.fft_weight * loss_freq, mse, ssim, loss_freq
+
 
 class MSESSIMLoss(nn.Module):
     def __init__(self, mse_weight=0.5, ssim_weight=0.5, return_components=True, data_range=1.0):
@@ -129,7 +171,7 @@ class DRAEM(nn.Module):
         """
         self.eval()
         with torch.no_grad():
-            x_recon, mask_pred = self.forward(x)
+            _, mask_pred = self.forward(x)
             mask_bin = (mask_pred > threshold).float()
 
         return mask_bin
