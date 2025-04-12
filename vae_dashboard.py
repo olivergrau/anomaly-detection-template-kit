@@ -107,4 +107,4 @@ def vae_training_dashboard(base_dir: str):
 
 # 🚀 Launch dashboard
 if __name__ == "__main__":
-    vae_training_dashboard(base_dir="./monitor_snapshots")
+    vae_training_dashboard(base_dir="./monitor/monitor_snapshots")

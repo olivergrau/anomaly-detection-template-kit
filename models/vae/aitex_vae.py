@@ -21,11 +21,432 @@ class SEBlock(nn.Module):
 
     def forward(self, x):
         b, c, _, _ = x.size()
+        
         # Squeeze: global average pooling
         y = self.avg_pool(x).view(b, c)
+        
         # Excitation: fully connected bottleneck and expansion
         y = self.fc(y).view(b, c, 1, 1)
         return x * y
+
+# --- ChannelGate: Learnable gating mechanism for skip connections
+class ChannelGate(nn.Module):
+    def __init__(self, channels, reduction=4):
+        """
+        A channel-wise gating module.
+        
+        Args:
+            channels (int): Number of channels in the feature map.
+            reduction (int): Reduction ratio for the intermediate channel size.
+        """
+        super(ChannelGate, self).__init__()
+        self.fc = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),           # Global average pooling
+            nn.Conv2d(channels, channels // reduction, 1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(channels // reduction, channels, 1),
+            nn.Sigmoid()                       # Outputs a value in [0,1] per channel
+        )
+
+    def forward(self, enc_feat, dec_feat):
+        """
+        Forward pass for gating.
+        
+        Args:
+            enc_feat: Encoder features from the skip connection.
+            dec_feat: Decoder features (already upsampled to same spatial size as enc_feat).
+            
+        Returns:
+            Merged feature: decoder output + gated encoder features.
+        """
+        gate = self.fc(enc_feat)   # shape: (B, channels, 1, 1)
+        gated_enc = enc_feat * gate  # Gate applied per channel
+        
+        # Merge gated encoder features into the decoder (using addition)
+        return dec_feat + gated_enc
+
+# --- AitexVAEv8 with Gated Skip Connections using ChannelGate
+class AitexVAEv8(nn.Module):
+    def __init__(self, in_channels=1, latent_dim=32, img_size=256, dropout_p=0.2, use_attention=False):
+        """
+        A VAE variant for anomaly detection on textile images, now using gated skip connections.
+        
+        Changes:
+          - The encoder is split into separate layers that save intermediate features.
+          - The decoder upsamples the latent vector and at each stage, a gated skip connection (ChannelGate)
+            is applied to modulate the contribution from the encoder.
+          - Optionally applies an SE attention block after latent expansion.
+        
+        Args:
+            in_channels (int): Number of image channels.
+            latent_dim (int): Dimensionality of the latent space.
+            img_size (int): Input image size (assumed square).
+            dropout_p (float): Dropout probability for encoder layers.
+            use_attention (bool): If True, adds a SEBlock after latent expansion.
+        """
+        super(AitexVAEv8, self).__init__()
+        self.in_channels = in_channels
+        self.latent_dim = latent_dim
+        self.img_size = img_size
+        self.use_attention = use_attention
+        self.forward_count = 0
+
+        # --- Encoder Blocks (for skip connections) ---
+        self.conv1 = nn.Conv2d(in_channels, 32, kernel_size=3, stride=2, padding=1)
+        self.relu1 = nn.ReLU(inplace=True)
+        self.drop1 = nn.Dropout2d(dropout_p)
+        
+        self.conv2 = nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1)
+        self.relu2 = nn.ReLU(inplace=True)
+        self.drop2 = nn.Dropout2d(dropout_p)
+        
+        self.conv3 = nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1)
+        self.relu3 = nn.ReLU(inplace=True)
+        self.drop3 = nn.Dropout2d(dropout_p)
+        
+        self.conv4 = nn.Conv2d(128, 256, kernel_size=3, stride=2, padding=1)
+        self.relu4 = nn.ReLU(inplace=True)
+        self.drop4 = nn.Dropout2d(dropout_p)
+
+        # Spatial dimensions reduce by factor of 16 (e.g., 256 -> 16)
+        self.feature_map_size = img_size // 16
+        self.feature_map_dim = 256 * (self.feature_map_size ** 2)  # e.g., 256 * 16 * 16
+
+        # --- Bottleneck ---
+        self.fc_intermediate = nn.Linear(self.feature_map_dim, 1024)
+        self.bn_intermediate = nn.BatchNorm1d(1024)
+        self.fc_mu = nn.Linear(1024, latent_dim)
+        self.fc_logvar = nn.Linear(1024, latent_dim)
+
+        # --- Decoder ---
+        self.fc_dec = nn.Linear(latent_dim, self.feature_map_dim)
+        self.seblock = SEBlock(256) if use_attention else nn.Identity()
+
+        # Upsampling blocks via transposed convolutions:
+        self.up1 = nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1)  # 16x16 -> 32x32
+        self.up2 = nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1)   # 32x32 -> 64x64
+        self.up3 = nn.ConvTranspose2d(64, 32, kernel_size=4, stride=2, padding=1)    # 64x64 -> 128x128
+        self.up4 = nn.ConvTranspose2d(32, in_channels, kernel_size=4, stride=2, padding=1)  # 128x128 -> 256x256
+
+        # --- Gated Skip Connections using ChannelGate ---
+        self.gate4 = ChannelGate(256)  # Applies to skip connection from conv4 (lowest resolution)
+        self.gate3 = ChannelGate(128)  # For conv3's skip connection (32x32 resolution)
+        self.gate2 = ChannelGate(64)   # For conv2 (64x64 resolution)
+        self.gate1 = ChannelGate(32)   # For conv1 (128x128 resolution)
+
+    def reparameterize(self, mu, logvar):
+        std = torch.exp(0.5 * logvar)
+        eps = torch.randn_like(std)
+        return mu + eps * std
+
+    def forward(self, x):
+        # --- Encoder ---
+        skip1 = self.drop1(self.relu1(self.conv1(x)))           # (B, 32, 128, 128)
+        skip2 = self.drop2(self.relu2(self.conv2(skip1)))         # (B, 64, 64, 64)
+        skip3 = self.drop3(self.relu3(self.conv3(skip2)))         # (B, 128, 32, 32)
+        conv4_out = self.drop4(self.relu4(self.conv4(skip3)))     # (B, 256, 16, 16)
+        skip4 = conv4_out  # store for skip connection
+
+        encoded = conv4_out.view(x.size(0), -1)
+        intermediate = F.relu(self.bn_intermediate(self.fc_intermediate(encoded)))
+        mu = self.fc_mu(intermediate)
+        logvar = self.fc_logvar(intermediate)
+        logvar = torch.clamp(logvar, min=-10, max=10)
+        z = self.reparameterize(mu, logvar)
+
+        # --- Decoder ---
+        dec_input = self.fc_dec(z)
+        x_dec = dec_input.view(x.size(0), 256, self.feature_map_size, self.feature_map_size)
+        x_dec = self.seblock(x_dec)  # Optionally refine with SE attention
+
+        # Stage 0: Gated skip connection from conv4
+        x_dec = self.gate4(skip4, x_dec)
+
+        # Stage 1: Upsample to 32x32 then apply gated skip from conv3
+        x_dec = self.up1(x_dec)           # (B, 128, 32, 32)
+        x_dec = self.gate3(skip3, x_dec)
+
+        # Stage 2: Upsample to 64x64 then gated skip from conv2
+        x_dec = self.up2(x_dec)           # (B, 64, 64, 64)
+        x_dec = self.gate2(skip2, x_dec)
+
+        # Stage 3: Upsample to 128x128 then gated skip from conv1
+        x_dec = self.up3(x_dec)           # (B, 32, 128, 128)
+        x_dec = self.gate1(skip1, x_dec)
+
+        # Final upsample to 256x256
+        x_recon = self.up4(x_dec)         # (B, in_channels, 256, 256)
+
+        self.forward_count += 1
+        return x_recon, mu, logvar
+
+class AitexVAEv6(nn.Module):
+    def __init__(self, in_channels=1, latent_dim=32, img_size=256, dropout_p=0.2, use_attention=False):
+        """
+        A VAE variant for AITEX anomaly detection with concat-based skip connections.
+
+        Key modifications compared to the original:
+          - Encoder is split into explicit convolutional blocks which store intermediate feature maps.
+          - Decoder uses transposed convolutions. At each upsampling stage, the decoder's activation is 
+            concatenated with the corresponding encoder feature map.
+          - A 1x1 convolution (conv_catX) fuses the concatenated features, reducing the channel count.
+          - An optional SE attention block is applied after projecting the latent vector.
+
+        Args:
+            in_channels (int): Number of image channels.
+            latent_dim (int): Dimensionality of the latent space.
+            img_size (int): Input image size (assumed square).
+            dropout_p (float): Dropout probability for the encoder layers.
+            use_attention (bool): If True, add an SE attention block after the latent expansion.
+        """
+        super(AitexVAEv6, self).__init__()
+        self.in_channels = in_channels
+        self.latent_dim = latent_dim
+        self.img_size = img_size
+        self.use_attention = use_attention
+        self.forward_count = 0
+
+        # --- Encoder: Define individual convolutional blocks ---
+        self.conv1 = nn.Conv2d(in_channels, 32, kernel_size=3, stride=2, padding=1)
+        self.relu1 = nn.ReLU(inplace=True)
+        self.drop1 = nn.Dropout2d(dropout_p)
+        
+        self.conv2 = nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1)
+        self.relu2 = nn.ReLU(inplace=True)
+        self.drop2 = nn.Dropout2d(dropout_p)
+        
+        self.conv3 = nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1)
+        self.relu3 = nn.ReLU(inplace=True)
+        self.drop3 = nn.Dropout2d(dropout_p)
+        
+        self.conv4 = nn.Conv2d(128, 256, kernel_size=3, stride=2, padding=1)
+        self.relu4 = nn.ReLU(inplace=True)
+        self.drop4 = nn.Dropout2d(dropout_p)
+
+        # After 4 downsampling layers, spatial dimensions shrink by 16.
+        self.feature_map_size = img_size // 16  # e.g., 256 // 16 = 16
+        self.feature_map_dim = 256 * (self.feature_map_size ** 2)  # 256 * 16 * 16
+
+        # --- Intermediate Bottleneck ---
+        self.fc_intermediate = nn.Linear(self.feature_map_dim, 1024)
+        self.bn_intermediate = nn.BatchNorm1d(1024)
+
+        # Latent space mapping: produce mean and log variance.
+        self.fc_mu = nn.Linear(1024, latent_dim)
+        self.fc_logvar = nn.Linear(1024, latent_dim)
+
+        # --- Decoder ---
+        # Map latent vector back to a feature map.
+        self.fc_dec = nn.Linear(latent_dim, self.feature_map_dim)
+        
+        # Optional attention block after latent expansion.
+        self.seblock = SEBlock(256) if use_attention else nn.Identity()
+
+        # Upsampling stages (using transposed convolutions)
+        self.up1 = nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1)  # 16x16 -> 32x32
+        self.up2 = nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1)   # 32x32 -> 64x64
+        self.up3 = nn.ConvTranspose2d(64, 32, kernel_size=4, stride=2, padding=1)    # 64x64 -> 128x128
+        self.up4 = nn.ConvTranspose2d(32, in_channels, kernel_size=4, stride=2, padding=1)  # 128x128 -> 256x256
+
+        # --- Concat fusion layers (1x1 convolutions) after concatenation for skip connections ---
+        # After merging decoder and encoder features, we reduce the channel count back to the expected number.
+        self.conv_cat4 = nn.Conv2d(256 + 256, 256, kernel_size=1)  # For 16x16 resolution: latent & conv4
+        self.conv_cat3 = nn.Conv2d(128 + 128, 128, kernel_size=1)  # For 32x32: from up1 & conv3
+        self.conv_cat2 = nn.Conv2d(64 + 64, 64, kernel_size=1)     # For 64x64: from up2 & conv2
+        self.conv_cat1 = nn.Conv2d(32 + 32, 32, kernel_size=1)     # For 128x128: from up3 & conv1
+
+    def reparameterize(self, mu, logvar):
+        """Apply the reparameterization trick: sample from N(mu, sigma^2)."""
+        std = torch.exp(0.5 * logvar)
+        eps = torch.randn_like(std)
+        return mu + eps * std
+
+    def forward(self, x):
+        # ----- Encoder -----
+        skip1 = self.drop1(self.relu1(self.conv1(x)))   # (B, 32, 128, 128)
+        skip2 = self.drop2(self.relu2(self.conv2(skip1))) # (B, 64, 64, 64)
+        skip3 = self.drop3(self.relu3(self.conv3(skip2))) # (B, 128, 32, 32)
+        conv4_out = self.drop4(self.relu4(self.conv4(skip3))) # (B, 256, 16, 16)
+        skip4 = conv4_out  # Save as skip connection at the lowest resolution.
+        
+        # Flatten and pass through intermediate bottleneck.
+        encoded = conv4_out.view(x.size(0), -1)
+        intermediate = F.relu(self.bn_intermediate(self.fc_intermediate(encoded)))
+        mu = self.fc_mu(intermediate)
+        logvar = self.fc_logvar(intermediate)
+        logvar = torch.clamp(logvar, min=-10, max=10)
+        
+        # Reparameterize to obtain latent vector.
+        z = self.reparameterize(mu, logvar)
+
+        # ----- Decoder -----
+        dec_input = self.fc_dec(z) 
+        x_dec = dec_input.view(x.size(0), 256, self.feature_map_size, self.feature_map_size)  # (B, 256, 16, 16)
+        x_dec = self.seblock(x_dec)  # Optional attention
+
+        # --- Stage 0: Merge latent expansion with skip4 ---
+        x_dec = torch.cat([x_dec, skip4], dim=1)  # Now (B, 512, 16, 16)
+        x_dec = self.conv_cat4(x_dec)              # Reduce to (B, 256, 16, 16)
+
+        # --- Stage 1: Upsample to 32x32 and merge with skip3 ---
+        x_dec = self.up1(x_dec)                    # (B, 128, 32, 32)
+        x_dec = torch.cat([x_dec, skip3], dim=1)     # (B, 128+128=256, 32, 32)
+        x_dec = self.conv_cat3(x_dec)              # Reduce to (B, 128, 32, 32)
+
+        # --- Stage 2: Upsample to 64x64 and merge with skip2 ---
+        x_dec = self.up2(x_dec)                    # (B, 64, 64, 64)
+        x_dec = torch.cat([x_dec, skip2], dim=1)     # (B, 64+64=128, 64, 64)
+        x_dec = self.conv_cat2(x_dec)              # Reduce to (B, 64, 64, 64)
+
+        # --- Stage 3: Upsample to 128x128 and merge with skip1 ---
+        x_dec = self.up3(x_dec)                    # (B, 32, 128, 128)
+        x_dec = torch.cat([x_dec, skip1], dim=1)     # (B, 32+32=64, 128, 128)
+        x_dec = self.conv_cat1(x_dec)              # Reduce to (B, 32, 128, 128)
+
+        # --- Stage 4: Final upsampling to 256x256 ---
+        x_recon = self.up4(x_dec)                  # (B, in_channels, 256, 256)
+
+        self.forward_count += 1
+
+        return x_recon, mu, logvar
+
+class AitexVAEv5(nn.Module):
+    def __init__(self, in_channels=1, latent_dim=32, img_size=256, dropout_p=0.2, use_attention=False):
+        """
+        A VAE variant for AITEX anomaly detection with skip connections.
+
+        Changes from your original:
+          - The encoder is split into distinct convolutional blocks storing feature maps for skip connections.
+          - The decoder upsamples using transposed convolutions with additive skip connections from the encoder.
+          - The rest of the structure (e.g., intermediate fully connected bottleneck, latent mapping) is maintained.
+
+        Args:
+            in_channels (int): Number of image channels.
+            latent_dim (int): Dimensionality of the latent space.
+            img_size (int): Input image size (assumed square).
+            dropout_p (float): Dropout probability for the encoder layers.
+            use_attention (bool): If True, add an SE attention block after latent expansion.
+        """
+        super(AitexVAEv5, self).__init__()
+        self.in_channels = in_channels
+        self.latent_dim = latent_dim
+        self.img_size = img_size
+        self.use_attention = use_attention
+        self.forward_count = 0
+
+        # Encoder: define each conv block explicitly so that skip connections can be saved.
+        self.conv1 = nn.Conv2d(in_channels, 32, kernel_size=3, stride=2, padding=1)
+        self.relu1 = nn.ReLU(inplace=True)
+        self.drop1 = nn.Dropout2d(dropout_p)
+
+        self.conv2 = nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1)
+        self.relu2 = nn.ReLU(inplace=True)
+        self.drop2 = nn.Dropout2d(dropout_p)
+
+        self.conv3 = nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1)
+        self.relu3 = nn.ReLU(inplace=True)
+        self.drop3 = nn.Dropout2d(dropout_p)
+
+        self.conv4 = nn.Conv2d(128, 256, kernel_size=3, stride=2, padding=1)
+        self.relu4 = nn.ReLU(inplace=True)
+        self.drop4 = nn.Dropout2d(dropout_p)
+
+        # After 4 downsampling layers, the spatial dimensions shrink by 16.
+        self.feature_map_size = img_size // 16  # e.g., 256 // 16 = 16
+        
+        # Flattened feature map dimension: 256 * (feature_map_size^2)
+        self.feature_map_dim = 256 * (self.feature_map_size ** 2)
+
+        # Intermediate Bottleneck: reduce flattened feature map to a smaller representation.
+        self.fc_intermediate = nn.Linear(self.feature_map_dim, 1024)
+        self.bn_intermediate = nn.BatchNorm1d(1024)
+
+        # Latent space mapping: produce mean and log variance.
+        self.fc_mu = nn.Linear(1024, latent_dim)
+        self.fc_logvar = nn.Linear(1024, latent_dim)
+
+        # Decoder: map latent vector back to a feature map.
+        self.fc_dec = nn.Linear(latent_dim, self.feature_map_dim)
+        
+        # Optional attention block at the bottleneck.
+        self.seblock = SEBlock(256) if use_attention else nn.Identity()
+
+        # Decoder upsampling blocks.
+        # Stage 1: Upsample from 16x16 to 32x32, channels: 256 -> 128.
+        self.up1 = nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1)
+        
+        # Stage 2: Upsample from 32x32 to 64x64, channels: 128 -> 64.
+        self.up2 = nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1)
+        
+        # Stage 3: Upsample from 64x64 to 128x128, channels: 64 -> 32.
+        self.up3 = nn.ConvTranspose2d(64, 32, kernel_size=4, stride=2, padding=1)
+        
+        # Stage 4: Upsample from 128x128 to 256x256, channels: 32 -> in_channels.
+        self.up4 = nn.ConvTranspose2d(32, in_channels, kernel_size=4, stride=2, padding=1)
+
+    def reparameterize(self, mu, logvar):
+        """Reparameterization trick: sample from N(mu, var)."""
+        std = torch.exp(0.5 * logvar)
+        eps = torch.randn_like(std)
+        return mu + eps * std
+
+    def forward(self, x):
+        # --- Encoder with skip connections ---
+        skip1 = self.drop1(self.relu1(self.conv1(x)))      # Shape: (batch, 32, 128, 128)
+        skip2 = self.drop2(self.relu2(self.conv2(skip1)))    # Shape: (batch, 64, 64, 64)
+        skip3 = self.drop3(self.relu3(self.conv3(skip2)))    # Shape: (batch, 128, 32, 32)
+        conv4_out = self.drop4(self.relu4(self.conv4(skip3)))  # Shape: (batch, 256, 16, 16)
+        skip4 = conv4_out  # Save as skip connection.
+        
+        # Flatten the last encoder feature map.
+        encoded = conv4_out.view(x.size(0), -1)  # Shape: (batch, feature_map_dim)
+        
+        # Intermediate bottleneck with BatchNorm.
+        intermediate = F.relu(self.bn_intermediate(self.fc_intermediate(encoded)))
+        mu = self.fc_mu(intermediate)
+        logvar = self.fc_logvar(intermediate)
+        logvar = torch.clamp(logvar, min=-10, max=10)
+        
+        # (Optional) Debug prints.
+        if hasattr(self, 'DEBUG') and self.DEBUG and self.forward_count % 20 == 0:
+            print("Forward pass count: {}".format(self.forward_count))
+            print(f"shape of mu and logvar: {mu.shape}, {logvar.shape}")
+            print("Intermediate stats: mean={:.3f}, std={:.3f}".format(intermediate.mean().item(), intermediate.std().item()))
+            print("mu stats: mean={:.3f}, std={:.3f}".format(mu.mean().item(), mu.std().item()))
+            print("logvar stats: mean={:.3f}, std={:.3f}".format(logvar.mean().item(), logvar.std().item()))
+            print("Latent vector stats: mean={:.3f}, std={:.3f}".format(mu.mean().item(), torch.exp(0.5 * logvar).std().item()))
+
+        # Reparameterize to sample the latent vector.
+        z = self.reparameterize(mu, logvar)
+
+        # --- Decoder ---
+        dec_input = self.fc_dec(z)  # Shape: (batch, feature_map_dim)
+        dec_input = dec_input.view(x.size(0), 256, self.feature_map_size, self.feature_map_size)  # (batch, 256, 16, 16)
+        
+        # Optionally apply the attention block.
+        dec_input = self.seblock(dec_input)
+        
+        # Add skip connection from the encoder's conv4.
+        x_dec = dec_input + skip4
+
+        # Upsample stage 1: 16x16 -> 32x32; then add skip from conv3.
+        x_dec = self.up1(x_dec)         # Shape: (batch, 128, 32, 32)
+        x_dec = x_dec + skip3           # (Addition: both have 128 channels and 32x32 spatial size)
+        
+        # Upsample stage 2: 32x32 -> 64x64; then add skip from conv2.
+        x_dec = self.up2(x_dec)         # Shape: (batch, 64, 64, 64)
+        x_dec = x_dec + skip2           # (Addition: both have 64 channels and 64x64 spatial size)
+        
+        # Upsample stage 3: 64x64 -> 128x128; then add skip from conv1.
+        x_dec = self.up3(x_dec)         # Shape: (batch, 32, 128, 128)
+        x_dec = x_dec + skip1           # (Addition: both have 32 channels and 128x128 spatial size)
+        
+        # Upsample stage 4: 128x128 -> 256x256.
+        x_recon = self.up4(x_dec)       # Final reconstruction: (batch, in_channels, 256, 256)
+
+        self.forward_count += 1
+        return x_recon, mu, logvar
+
 
 class AitexVAEv4(nn.Module):
     def __init__(self, in_channels=1, latent_dim=32, img_size=256, dropout_p=0.2, use_attention=False):
