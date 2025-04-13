@@ -7,6 +7,134 @@ import torch
 import torch.nn as nn
 from torchvision.models import vit_b_16, ViT_B_16_Weights
 import torch.nn.functional as F
+from torchvision.models import densenet121, DenseNet121_Weights
+
+class DenseNet_MultiFeatureExtractor(nn.Module):
+    def __init__(self, fuse_block2: bool = False, fuse_block3: bool = False):
+        """
+        Extracts feature maps from DenseNet121's dense blocks.
+        Always fuses block1 with block2 optionally, block3 optionally, etc.
+
+        Args:
+            fuse_block2 (bool): Whether to fuse features from denseblock2.
+            fuse_block3 (bool): Whether to fuse features from denseblock3.
+            
+        For reference, densenet121 has:
+        - features.conv0 (initial conv)
+        - features.norm0 + relu0 + pool0
+        - features.denseblock1
+        - features.transition1
+        - features.denseblock2
+        - features.transition2
+        - features.denseblock3
+        - features.transition3
+        - features.denseblock4
+        - features.norm5
+        """
+        super().__init__()
+        self.fuse_block2 = fuse_block2
+        self.fuse_block3 = fuse_block3
+
+        # Load a pretrained DenseNet121
+        self.model = densenet121(weights=DenseNet121_Weights.DEFAULT)
+        self.model.eval()
+        for param in self.model.parameters():
+            param.requires_grad = False
+
+        # Dictionary to store features from hooks
+        self.features = {}
+
+        # Register forward hooks on the blocks we care about
+        # The standard approach is hooking e.g. denseblock1, denseblock2, denseblock3, etc.
+        # We'll always hook denseblock1 + the final denseblock4.
+        # Then optionally fuse block2 and block3.
+
+        # Each named_modules() entry might look like: ('features.denseblock1', _DenseBlock(...))
+        # We'll parse to get them easily.
+
+        # Required: block1, block4
+        block1 = dict(self.model.features.named_modules())["denseblock1"]
+        block1.register_forward_hook(self._get_hook("block1"))
+
+        block4 = dict(self.model.features.named_modules())["denseblock4"]
+        block4.register_forward_hook(self._get_hook("block4"))
+
+        # Optional: block2, block3
+        if self.fuse_block2:
+            block2 = dict(self.model.features.named_modules())["denseblock2"]
+            block2.register_forward_hook(self._get_hook("block2"))
+        if self.fuse_block3:
+            block3 = dict(self.model.features.named_modules())["denseblock3"]
+            block3.register_forward_hook(self._get_hook("block3"))
+    
+    def _get_hook(self, layer_name: str):
+        def hook(module, input, output):
+            self.features[layer_name] = output
+        return hook
+
+    def forward(self, x):
+        """
+        Pass input through DenseNet and fuse feature maps from the blocks.
+        The final block is block4, so we take that as the 'baseline' resolution,
+        and upsample any earlier blocks to match it (or vice versa).
+
+        The final fused feature shape depends on how many blocks we include.
+        """
+        # Reset stored features
+        self.features = {}
+
+        # Forward through entire densenet (the features submodule includes all blocks)
+        _ = self.model.features(x)  # shape: [B, 1024, H', W'] for densenet121
+        # We do not go through classifier, because we only want the feature maps.
+
+        # block4 is the final dense block (no norm5 in the dictionary? or we can capture norm5 if needed)
+        feat_block4 = self.features.get("block4")
+        if feat_block4 is None:
+            raise RuntimeError("Failed to capture features from denseblock4 (block4).")
+
+        # This is typically the smallest resolution after 3 transitions.
+        # We'll treat block4's resolution as the baseline resolution for fusing.
+
+        # Prepare a list to fuse
+        fused_list = [feat_block4]  # baseline
+
+        # block1
+        feat_block1 = self.features.get("block1", None)
+        if feat_block1 is not None:
+            # Usually block1 is higher res -> upsample block4 size? Or vice versa
+            # Actually block1 is bigger spatially, so we downsample it to block4 shape
+            if feat_block1.shape[2:] != feat_block4.shape[2:]:
+                feat_block1_down = F.interpolate(feat_block1, size=feat_block4.shape[2:], mode="bilinear", align_corners=False)
+            else:
+                feat_block1_down = feat_block1
+            fused_list.append(feat_block1_down)
+
+        # block2
+        if self.fuse_block2:
+            feat_block2 = self.features.get("block2", None)
+            if feat_block2 is None:
+                raise RuntimeError("Failed to capture features from denseblock2.")
+            if feat_block2.shape[2:] != feat_block4.shape[2:]:
+                feat_block2_up = F.interpolate(feat_block2, size=feat_block4.shape[2:], mode="bilinear", align_corners=False)
+            else:
+                feat_block2_up = feat_block2
+            fused_list.append(feat_block2_up)
+
+        # block3
+        if self.fuse_block3:
+            feat_block3 = self.features.get("block3", None)
+            if feat_block3 is None:
+                raise RuntimeError("Failed to capture features from denseblock3.")
+            if feat_block3.shape[2:] != feat_block4.shape[2:]:
+                feat_block3_up = F.interpolate(feat_block3, size=feat_block4.shape[2:], mode="bilinear", align_corners=False)
+            else:
+                feat_block3_up = feat_block3
+            fused_list.append(feat_block3_up)
+
+        # Now concatenate along channel dim
+        fused_features = torch.cat(fused_list, dim=1)
+        return fused_features
+
 
 class DINOv2FeatureExtractor(nn.Module):
     def __init__(self):
