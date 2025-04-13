@@ -1,8 +1,8 @@
 import torch
 from tqdm.notebook import tqdm
-from evaluation.vae.evaluation import evaluate_model, evaluate_scores
+from codebase.evaluation.vae.evaluation import evaluate_model, evaluate_scores
 
-from models.vae.losses import (
+from codebase.models.vae.losses import (
     frequency_vae_loss, 
     vae_loss, 
     log_scaled_frequency_vae_loss, 
@@ -27,7 +27,7 @@ def train_vae(
         warmup_epochs=20, 
         monitor=None,
         post_process=False,
-        saved_weights_path="saved_weights/aitex_vae4_weights.pth",
+        saved_weights_path="saved_weights/aitex_vae8_weights.pth",
         writer=None,
         # Early Stopping Args
         early_stopping=True,
@@ -157,7 +157,7 @@ def train_vae(
         print(log_line)
 
         # Save model each epoch
-        torch.save(model.state_dict(), f"{saved_weights_path}/aitex_vae4_weights_{epoch}.pth")
+        torch.save(model.state_dict(), f"{saved_weights_path}/aitex_vae8_weights_{epoch}.pth")
 
         # TensorBoard Logging
         if writer:

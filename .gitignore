@@ -193,3 +193,4 @@ checkpoints/
 runs/
 val_preds/
 artifacts/
+data/

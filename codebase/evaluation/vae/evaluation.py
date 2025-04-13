@@ -9,20 +9,6 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 from sklearn.metrics import jaccard_score
 
-# import torch
-# import torch.nn.functional as F
-# import numpy as np
-# import matplotlib.pyplot as plt
-
-# from tqdm import tqdm
-# from typing import Tuple, List
-
-# import torch
-# import torch.nn.functional as F
-# import matplotlib.pyplot as plt
-# import numpy as np
-# from tqdm import tqdm
-
 def visualize_anomalies_only(
         model,
         dataloader,
