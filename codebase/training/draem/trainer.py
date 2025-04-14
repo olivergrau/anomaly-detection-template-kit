@@ -1,4 +1,3 @@
-import os
 import torch
 from tqdm.notebook import tqdm
 from pathlib import Path
@@ -8,7 +7,7 @@ import numpy as np
 from torch.utils.tensorboard import SummaryWriter
 import torch.nn.functional as F
 from datetime import datetime
-from utils.early_stopping import EarlyStopping
+from codebase.utils.early_stopping import EarlyStopping
 
 def visualize_training_step(x_corr, x_orig, x_recon, mask_pred, mask_gt, epoch, batch_idx):
     idx = 0  # Show first image in the batch

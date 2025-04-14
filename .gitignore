@@ -1,5 +1,6 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 
@@ -193,4 +194,12 @@ checkpoints/
 runs/
 val_preds/
 artifacts/
-data/
+
+# Ignore top-level data directory
+/data/
+
+# But keep codebase/data
+!codebase/data/
+
+# BUT: Re-ignore any __pycache__ inside codebase/data
+codebase/data/**/__pycache__/

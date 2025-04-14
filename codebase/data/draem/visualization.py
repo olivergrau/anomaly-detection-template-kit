@@ -1,0 +1,212 @@
+﻿from torch.utils.data import DataLoader
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+
+def show_fft_comparison(orig_tensor: torch.Tensor, corrupted_tensor: torch.Tensor):
+    """
+    Computes and visualizes FFT magnitude spectra of original and corrupted image patches.
+
+    Args:
+        orig_tensor (torch.Tensor): [1, H, W] or [H, W] original grayscale tensor.
+        corrupted_tensor (torch.Tensor): [1, H, W] or [H, W] corrupted grayscale tensor.
+    """
+    def to_numpy(x):
+        if isinstance(x, torch.Tensor):
+            x = x.detach().cpu().squeeze().numpy()
+        return x
+
+    orig = to_numpy(orig_tensor)
+    corrupted = to_numpy(corrupted_tensor)
+
+    # FFT computation (magnitude spectrum)
+    def compute_fft_magnitude(image):
+        fft = np.fft.fft2(image)
+        fft_shift = np.fft.fftshift(fft)
+        magnitude = np.log(np.abs(fft_shift) + 1e-8)
+        return magnitude
+
+    orig_mag = compute_fft_magnitude(orig)
+    corrupted_mag = compute_fft_magnitude(corrupted)
+
+    # Plotting
+    plt.figure(figsize=(10, 6))
+
+    plt.subplot(2, 2, 1)
+    plt.imshow(orig, cmap='gray')
+    plt.title("Original Image")
+    plt.axis("off")
+
+    plt.subplot(2, 2, 2)
+    plt.imshow(corrupted, cmap='gray')
+    plt.title("Corrupted Image")
+    plt.axis("off")
+
+    plt.subplot(2, 2, 3)
+    plt.imshow(orig_mag, cmap='inferno')
+    plt.title("FFT Magnitude (Original)")
+    plt.axis("off")
+
+    plt.subplot(2, 2, 4)
+    plt.imshow(corrupted_mag, cmap='inferno')
+    plt.title("FFT Magnitude (Corrupted)")
+    plt.axis("off")
+
+    plt.tight_layout()
+    plt.show()
+
+def show_draem_batch(dataset, n: int = 4):
+    """
+    Plots n samples from the DRÆM Dataset in a row:
+    - Original
+    - Corrupted
+    - Mask
+    - Overlay of mask on corrupted image
+
+    Args:
+        dataset (DRAEMDataset): The dataset instance.
+        n (int): Number of samples to display.
+    """
+    from torch.utils.data import DataLoader
+
+    loader = DataLoader(dataset, batch_size=n, shuffle=True)
+    orig, corrupted, mask = next(iter(loader))  # one batch
+
+    plt.figure(figsize=(n * 4, 12))  # Extra tall for 4 rows
+    for i in range(n):
+        # Original
+        plt.subplot(4, n, i + 1)
+        plt.imshow(orig[i].squeeze().cpu(), cmap="gray")
+        plt.title("Original")
+        plt.axis("off")
+
+        # Corrupted
+        plt.subplot(4, n, n + i + 1)
+        plt.imshow(corrupted[i].squeeze().cpu(), cmap="gray")
+        plt.title("Corrupted")
+        plt.axis("off")
+
+        # Mask
+        plt.subplot(4, n, 2 * n + i + 1)
+        plt.imshow(mask[i].squeeze().cpu(), cmap="hot")
+        plt.title("Mask")
+        plt.axis("off")
+
+        # Overlay
+        plt.subplot(4, n, 3 * n + i + 1)
+        corrupted_img = corrupted[i].squeeze().cpu().numpy()
+        mask_img = mask[i].squeeze().cpu().numpy()
+
+        # Normalize to [0, 1]
+        corrupted_img = (corrupted_img - corrupted_img.min()) / (corrupted_img.ptp() + 1e-6)
+
+        plt.imshow(corrupted_img, cmap="gray")
+        plt.imshow(mask_img, cmap="jet", alpha=0.4)  # semi-transparent mask
+        plt.title("Overlay")
+        plt.axis("off")
+
+    plt.tight_layout()
+    plt.show()
+
+def show_fabric_patch_batch_horizontal(dataset, n: int = 4, only_defect: bool = False):
+    """
+    Displays n samples from the FabricPatchDataset (or similar) in horizontal layout.
+    Each row contains:
+    - Original | Mask
+
+    Args:
+        dataset (Dataset): The dataset instance.
+        n (int): Number of samples to display.
+        only_defected (bool): Whether to filter only patches with label == 1.
+    """
+    import matplotlib.pyplot as plt
+    from torch.utils.data import DataLoader
+    import torch
+
+    # Use batch_size=1 to allow fine-grained filtering
+    loader = DataLoader(dataset, batch_size=1, shuffle=True)
+
+    samples = []
+    for batch in loader:
+        x, y_mask, y_patch, _, _ = batch
+        if only_defect and y_patch.item() != 1:
+            continue
+        samples.append((x.squeeze(), y_mask.squeeze()))
+        if len(samples) >= n:
+            break
+
+    if not samples:
+        print("⚠️ No defect samples found in the dataset.")
+        return
+
+    plt.figure(figsize=(8, 3 * len(samples)))  # 2 columns: original + mask
+    for i, (orig, mask) in enumerate(samples):
+        # Original
+        plt.subplot(len(samples), 2, i * 2 + 1)
+        plt.imshow(orig.cpu(), cmap="gray")
+        plt.title("Original")
+        plt.axis("off")
+
+        # Mask
+        plt.subplot(len(samples), 2, i * 2 + 2)
+        plt.imshow(mask.cpu(), cmap="hot")
+        plt.title("Mask")
+        plt.axis("off")
+
+    plt.tight_layout()
+    plt.show()
+
+def show_draem_batch_horizontal(dataset, n: int = 4):
+    """
+    Displays n samples from the DRÆM dataset row-wise:
+    Each row contains:
+    - Original | Corrupted | Mask | Overlay
+
+    Args:
+        dataset (DRAEMDataset): The dataset instance.
+        n (int): Number of samples to display.
+    """
+
+    loader = DataLoader(dataset, batch_size=n, shuffle=True)
+    orig, corrupted, mask = next(iter(loader))  # one batch
+
+    plt.figure(figsize=(4 * 4, n * 3))  # 4 columns, n rows
+
+    for i in range(n):
+        # Convert to numpy
+        orig_np = orig[i].squeeze().cpu().numpy()
+        corrupted_np = corrupted[i].squeeze().cpu().numpy()
+        mask_np = mask[i].squeeze().cpu().numpy()
+
+        # Shared min/max for consistent contrast (important otherwise matplotlib blurrs and softened at will)
+        common_min = min(orig_np.min(), corrupted_np.min())
+        common_max = max(orig_np.max(), corrupted_np.max())
+
+        # Original
+        plt.subplot(n, 4, i * 4 + 1)
+        plt.imshow(orig_np, cmap="gray", interpolation="nearest", vmin=common_min, vmax=common_max)
+        plt.title("Original")
+        plt.axis("off")
+
+        # Corrupted
+        plt.subplot(n, 4, i * 4 + 2)
+        plt.imshow(corrupted_np, cmap="gray", interpolation="nearest", vmin=common_min, vmax=common_max)
+        plt.title("Corrupted")
+        plt.axis("off")
+
+        # Mask
+        plt.subplot(n, 4, i * 4 + 3)
+        plt.imshow(mask_np, cmap="hot", interpolation="nearest", vmin=0, vmax=1)
+        plt.title("Mask")
+        plt.axis("off")
+
+        # Overlay
+        plt.subplot(n, 4, i * 4 + 4)
+        corrupted_norm = (corrupted_np - corrupted_np.min()) / (corrupted_np.ptp() + 1e-6)
+        plt.imshow(corrupted_norm, cmap="gray", interpolation="nearest", vmin=0, vmax=1)
+        plt.imshow(mask_np, cmap="jet", alpha=0.4, interpolation="nearest", vmin=0, vmax=1)
+        plt.title("Overlay")
+        plt.axis("off")
+
+    plt.tight_layout()
+    plt.show()

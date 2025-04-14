@@ -28,25 +28,22 @@ def fft_loss(pred, target):
     # Final real-valued L1 loss
     return torch.mean(torch.abs(pred_log - target_log))
 
-
-class FFTMSESSIMLoss(nn.Module):
-    def __init__(self, msessim_weight=0.7, fft_weight=0.3, mse_weight=0.8, ssim_weight=0.2):
+class FFT_MSE_SSIMLoss(nn.Module):
+    def __init__(self, fft_weight=0.3, mse_weight=0.8):
         super().__init__()
-        from models.draem.model import MSESSIMLoss
         
-        self.msessim = MSESSIMLoss(mse_weight=mse_weight, ssim_weight=ssim_weight, return_components=True)
-        self.fft_weight = fft_weight
-        self.msessim_weight = msessim_weight
+        self.msessim = MSE_SSIM_Loss(mse_weight=mse_weight, return_components=True)
+        self.fft_weight = fft_weight        
 
     def forward(self, pred, target):
-        loss_pixel, mse, ssim = self.msessim(pred, target)
+        combined_pixel_loss, mse_loss, ssim_loss = self.msessim(pred, target)
         loss_freq = fft_loss(pred, target)
         
-        return self.msessim_weight * loss_pixel + self.fft_weight * loss_freq, mse, ssim, loss_freq
+        return (1 - self.fft_weight) * combined_pixel_loss + self.fft_weight * loss_freq, mse_loss, ssim_loss, loss_freq
 
 
-class MSESSIMLoss(nn.Module):
-    def __init__(self, mse_weight=0.5, ssim_weight=0.5, return_components=True, data_range=1.0):
+class MSE_SSIM_Loss(nn.Module):
+    def __init__(self, mse_weight=0.5, return_components=True, data_range=1.0):
         """
         Combines MSE Loss and SSIM Loss for image reconstruction tasks.
 
@@ -58,24 +55,23 @@ class MSESSIMLoss(nn.Module):
         """
         super().__init__()
         self.mse_weight = mse_weight
-        self.ssim_weight = ssim_weight
         self.return_components = return_components
         self.data_range = data_range
 
     def forward(self, inputs, targets):
-        mse = F.mse_loss(inputs, targets)
+        mse_loss = F.mse_loss(inputs, targets)
         ssim_val = ssim(inputs, targets, data_range=self.data_range, size_average=True)
         ssim_loss = 1 - ssim_val  # SSIM is similarity; we want a loss
 
-        combined = self.mse_weight * mse + self.ssim_weight * ssim_loss
+        combined_loss = self.mse_weight * mse_loss + (1 - self.mse_weight) * ssim_loss
 
         if self.return_components:
-            return combined, mse, ssim_loss
+            return combined_loss, mse_loss, ssim_loss
         else:
-            return combined
+            return combined_loss
 
 class BCEFocalLoss(nn.Module):
-    def __init__(self, alpha=0.8, gamma=2.0, bce_weight=0.5, focal_weight=0.5, return_components=True):
+    def __init__(self, alpha=0.8, gamma=2.0, bce_weight=0.5, return_components=True):
         """
         Combines Binary Cross Entropy (BCE) and Focal Loss (for the segmentation network).
         
@@ -89,8 +85,7 @@ class BCEFocalLoss(nn.Module):
         super().__init__()
         self.alpha = alpha
         self.gamma = gamma
-        self.bce_weight = bce_weight
-        self.focal_weight = focal_weight
+        self.bce_weight = bce_weight        
         self.return_components = return_components
 
     def forward(self, inputs, targets):
@@ -103,7 +98,7 @@ class BCEFocalLoss(nn.Module):
         focal = self.alpha * (1 - pt) ** self.gamma * bce_per_pixel
         focal = focal.mean()
 
-        combined = self.bce_weight * bce + self.focal_weight * focal
+        combined = self.bce_weight * bce + (1 - self.bce_weight) * focal
 
         if self.return_components:
             return combined, bce, focal
