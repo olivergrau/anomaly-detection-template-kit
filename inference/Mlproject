@@ -1,0 +1,7 @@
+name: draem-inference
+conda_env: environment.yml  # or use requirements_file instead
+
+entry_points:
+  main:    
+    command: >
+      python ./run_inference.py      

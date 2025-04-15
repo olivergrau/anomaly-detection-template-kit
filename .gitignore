@@ -203,3 +203,7 @@ artifacts/
 
 # BUT: Re-ignore any __pycache__ inside codebase/data
 codebase/data/**/__pycache__/
+
+inference/outputs/
+inference/mlruns/
+inference/wandb/
