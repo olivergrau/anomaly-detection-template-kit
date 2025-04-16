@@ -1,0 +1,50 @@
+name: CI + Deploy to Render (Free Tier)
+
+on:
+  push:
+    branches:
+      - main  # Only run on main branch changes
+  workflow_dispatch:
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: inference
+
+    steps:
+    - name: 📥 Checkout Repository
+      uses: actions/checkout@v3
+
+    - name: 🐍 Set up Miniconda
+      uses: conda-incubator/setup-miniconda@v2
+      with:
+        environment-file: environment.yml
+        activate-environment: pytorch_env
+        auto-activate-base: false
+
+    - name: 🧪 Run tests
+      shell: bash -l {0}
+      run: |
+        pytest tests/
+
+    - name: 🔁 Run MLflow inference test
+      shell: bash -l {0}
+      run: |
+        mlflow run . -P model_path="weights/draem_best_auroc_90.pth" \
+                     -P image_paths="[test_assets/0020_016_03.png, test_assets/0080_036_01.png]" \
+                     -P threshold="otsu" \
+                     -P norm_strategy="minmax" \
+                     -P use_mlflow=false \
+                     -P use_wandb=false
+
+    - name: 🚀 Push to deploy branch (Render auto-deploy)
+      shell: bash -l {0}
+      run: |
+        git config user.name "GitHub Actions"
+        git config user.email "actions@github.com"
+        git fetch origin deploy || true
+        git checkout -B deploy
+        git merge main --no-edit
+        git push origin deploy
