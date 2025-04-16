@@ -1,4 +1,5 @@
 # run_inference.py
+import cv2
 import matplotlib
 matplotlib.use("Agg")  # Use a non-GUI backend for rendering
 
@@ -12,8 +13,9 @@ import mlflow
 import wandb
 from PIL import Image
 
-from codebase.infer import generate_inference_report_batch
-from codebase.save_helpers import save_summary_csv, save_stitched_outputs
+from inference.codebase.loader import load_model
+from inference.codebase.infer import generate_inference_report_batch
+from inference.codebase.save_helpers import save_summary_csv
 
 @hydra.main(config_path="conf", config_name="config", version_base="1.3")
 def main(cfg: DictConfig):
@@ -23,6 +25,11 @@ def main(cfg: DictConfig):
     print(OmegaConf.to_yaml(cfg))
 
     p = cfg.params
+
+    model = load_model(
+        checkpoint_path=p.model_path,
+        device=p.device
+    )
 
     def logging_mlflow():
         """
@@ -59,13 +66,6 @@ def main(cfg: DictConfig):
         summary_path = save_summary_csv(summaries, output_dir="outputs")
         mlflow.log_artifact(summary_path)
 
-        # Save and log stitched outputs (softmaps + binary masks)
-        #softmap_paths, binary_paths = save_stitched_outputs(
-        #    report, output_dir="outputs")
-
-        #for path in softmap_paths + binary_paths:
-        #    mlflow.log_artifact(path)
-
         # Log inline visualization images
         vis_dir = Path("outputs/full_images")
         vis_dir.mkdir(parents=True, exist_ok=True)
@@ -82,10 +82,12 @@ def main(cfg: DictConfig):
 
                 mlflow.log_artifact(str(vis_path), artifact_path="inference_images")
 
+    images = [cv2.imread(path, cv2.IMREAD_GRAYSCALE) for path in p.image_paths]
+    
     # === Step 1: Run inference ===
     report = generate_inference_report_batch(
-        image_paths=p.image_paths,
-        model_path=p.model_path,
+        images=images,
+        model=model,
         device=p.device,
         normalize_input=p.normalize_input,
         threshold=p.threshold,

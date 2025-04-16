@@ -1,6 +1,6 @@
 # loader.py
 import torch
-from codebase.model import DRAEM 
+from inference.codebase.model import DRAEM 
 
 def load_model(checkpoint_path: str, device: str = 'cuda') -> torch.nn.Module:
     """

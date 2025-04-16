@@ -4,10 +4,13 @@ from matplotlib import pyplot as plt
 import torch
 import numpy as np
 import cv2
-from typing import List, Dict, Tuple, Union, Optional
-from codebase.preprocess import preprocess_full_images
-from codebase.loader import load_model
+from inference.codebase.preprocess import preprocess_full_images
 import matplotlib.patches as patches
+from typing import List, Union, Optional, Dict, Tuple
+
+from inference.codebase.preprocess import preprocess_full_images
+
+
 # --- Normalization methods ---
 
 def zscore_normalize_per_image(preds):
@@ -86,107 +89,6 @@ def get_dominance_ratio(binary: np.ndarray) -> float:
 
 # --- Inference with normalization + optional Otsu thresholding ---
 
-@torch.no_grad()
-def run_inference_batch(
-    image_paths: List[str],
-    model_path: str,
-    device: str = "cuda",
-    normalize_input: bool = False,
-    threshold: Union[float, str] = 0.5,
-    norm_strategy: Optional[str] = "percentile"
-) -> Tuple[List[Dict[str, torch.Tensor]], List[str]]:
-    """
-    Perform inference on patches from full-size fabric images.
-    Includes normalization, thresholding, and post-threshold suppression.
-    Returns:
-        results: list of patch-wise inference results
-        suppression_log: list of strings explaining suppressions (or "none")
-    """
-
-    model = load_model(model_path, device)
-    patch_tensors = preprocess_full_images(image_paths, normalize=normalize_input)
-
-    results = []
-    suppression_log = []
-    softmaps = []
-
-    for patch in patch_tensors:
-        input_tensor = patch.unsqueeze(0).to(device)
-        _, pred_mask = model(input_tensor)
-        softmaps.append(pred_mask.squeeze().cpu().numpy())
-
-    # Normalize soft maps
-    if norm_strategy == "zscore":
-        softmaps = zscore_normalize_per_image(softmaps)
-    elif norm_strategy == "minmax":
-        softmaps = normalize_per_image(softmaps)
-    elif norm_strategy == "percentile":
-        softmaps = percentile_normalize_per_image(softmaps, percentile=99.5)
-    else:
-        softmaps = np.stack(softmaps)
-
-    # Thresholds
-    if threshold == "otsu":
-        thresholds = otsu_threshold_per_image(softmaps)
-    else:
-        thresholds = [float(threshold)] * len(softmaps)
-
-    for i in range(len(softmaps)):
-        soft = torch.tensor(softmaps[i])
-        t = thresholds[i]
-        binary = (soft > t).float()
-        anomaly_detected = int(binary.max() > 0)
-
-        soft_std = soft.std().item()
-        soft_np = soft.numpy()
-        soft_range = np.percentile(soft_np, 90) - np.percentile(soft_np, 10)
-        binary_area = binary.sum().item()
-        total_pixels = binary.numel()
-        anomaly_ratio = binary_area / total_pixels
-        dominance_ratio = get_dominance_ratio(binary.numpy())
-
-        # Build up reasons
-        suppression_reasons = []
-
-        if soft_std < 0.03 and soft_range < 0.1:
-            suppression_reasons.append("low_std+narrow_range")
-
-        if binary_area < 20:
-            suppression_reasons.append("tiny_binary_area")
-
-        if not has_large_component(binary.numpy(), min_area=50):
-            suppression_reasons.append("no_large_component")
-
-        if anomaly_ratio > 0.45:
-            suppression_reasons.append("high_coverage")
-
-        if dominance_ratio < 0.6:
-            suppression_reasons.append("low_dominance")
-
-        suppress = len(suppression_reasons) > 0
-
-        if suppress:
-            binary.zero_()
-            anomaly_detected = 0
-            suppression_log.append(", ".join(suppression_reasons))
-        else:
-            suppression_log.append("none")
-
-        results.append({
-            "input": patch_tensors[i],
-            "pred_mask": soft.unsqueeze(0),
-            "binary_mask": binary.unsqueeze(0),
-            "anomaly_detected": anomaly_detected,
-            "anomaly_score": float(soft.max()),
-            "anomaly_area": float(binary.sum()),
-            "anomaly_ratio": anomaly_ratio,
-            "was_suppressed": suppress,
-            "dominance_ratio": dominance_ratio,
-        })
-
-    return results, suppression_log
-
-
 def show_inference_result(results: List[Dict], count: int = 5):
     """
     Visualize a sample of inference results and key statistics:
@@ -237,7 +139,7 @@ def show_inference_result(results: List[Dict], count: int = 5):
         plt.tight_layout()
         plt.show()
 
-def show_horizontal_patch_row(results: List[Dict], patch_size: int = 256):
+def show_horizontal_patch_row(results: List[Dict]):
     """
     Reconstructs and displays three horizontally stitched rows:
     - Top: Input images
@@ -258,7 +160,7 @@ def show_horizontal_patch_row(results: List[Dict], patch_size: int = 256):
     full_binary = stitch_row(binaries)
 
     # Plot the 3 stacked rows
-    fig, axs = plt.subplots(3, 1, figsize=(18, 6))
+    _, axs = plt.subplots(3, 1, figsize=(18, 6))
 
     axs[0].imshow(full_input, cmap="gray")
     axs[0].set_title("Full Input Image (stitched)")
@@ -275,102 +177,40 @@ def show_horizontal_patch_row(results: List[Dict], patch_size: int = 256):
     plt.tight_layout()
     plt.show()
 
-def generate_inference_report(
-    image_paths: List[str],
-    model_path: str,
-    device: str = "cuda",
-    normalize_input: bool = False,
-    threshold: Union[str, float] = "otsu",
-    norm_strategy: str = "percentile",
-    patch_size: int = 256
-) -> Dict:
-    """
-    Runs inference on a list of full-size images and returns:
-    - stitched softmaps
-    - stitched binary masks
-    - suppression logs per patch
-    - a summary per image
-    """
-    softmaps = []
-    binary_masks = []
-    all_logs = []
-    summaries = []
-
-    for image_path in image_paths:
-        # Inference for one image (assumes single horizontal strip)
-        results, logs = run_inference_batch(
-            [image_path],
-            model_path=model_path,
-            device=device,
-            normalize_input=normalize_input,
-            threshold=threshold,
-            norm_strategy=norm_strategy
-        )
-
-        # Stitch results
-        soft = np.concatenate([r["pred_mask"].squeeze().numpy() for r in results], axis=1)
-        binary = np.concatenate([r["binary_mask"].squeeze().numpy() for r in results], axis=1)
-
-        softmaps.append(soft)
-        binary_masks.append(binary)
-        all_logs.append(logs)
-
-        summary = {
-            "image_path": image_path,
-            "num_patches": len(results),
-            "anomalous_patches": sum(r["anomaly_detected"] for r in results),
-            "suppressed_patches": sum(r["was_suppressed"] for r in results),
-            "avg_anomaly_area": float(np.mean([r["anomaly_area"] for r in results])),
-            "max_dominance_ratio": float(np.max([r["dominance_ratio"] for r in results])),
-        }
-
-        summaries.append(summary)
-
-    return {
-        "softmaps": softmaps,
-        "binary_masks": binary_masks,
-        "suppression_logs": all_logs,
-        "summary": summaries
-    }
 
 def generate_inference_report_batch(
-    image_paths: List[str],
-    model_path: str,
+    images: List[np.ndarray],
+    model,
     device: str = "cuda",
     normalize_input: bool = False,
     threshold: Union[str, float] = "otsu",
     norm_strategy: str = "percentile",
 ) -> Dict:
     """
-    Runs inference in batch mode across multiple full-size images,
+    Runs inference in batch mode across multiple full-size images (as np.ndarrays),
     and returns a stitched + summarized report.
     """
-    
 
-    # Load model
-    model = load_model(model_path, device)
-
-    # Step 1: Preprocess all patches and track image → patch mapping
     all_patches = []
     image_patch_ranges = []  # (start_idx, end_idx) per image
 
-    for path in image_paths:
-        patches = preprocess_full_images([path], normalize=normalize_input)
+    for image in images:
+        patches = preprocess_full_images([image], normalize=normalize_input)
         start_idx = len(all_patches)
         all_patches.extend(patches)
         end_idx = len(all_patches)
         image_patch_ranges.append((start_idx, end_idx))
 
-    print(f"🔁 Total patches across {len(image_paths)} images: {len(all_patches)}")
+    print(f"🔁 Total patches across {len(images)} images: {len(all_patches)}")
 
     # Step 2: Run model on all patches in one batch
-    batch_tensor = torch.stack(all_patches).to(device)  # [B, 1, 256, 256]
+    batch_tensor = torch.stack(all_patches).to(device)
 
     model.eval()
     with torch.no_grad():
-        recons, preds = model(batch_tensor)
+        _, preds = model(batch_tensor)
 
-    preds_np = preds.squeeze(1).cpu().numpy()  # [B, H, W]
+    preds_np = preds.squeeze(1).cpu().numpy()
 
     # Step 3: Normalize softmaps
     if norm_strategy == "zscore":
@@ -379,18 +219,17 @@ def generate_inference_report_batch(
         preds_np = normalize_per_image(preds_np)
     elif norm_strategy == "percentile":
         preds_np = percentile_normalize_per_image(preds_np)
-    # else leave as-is
 
-    # Step 4: Compute Otsu or fixed threshold
+    # Step 4: Compute thresholds
     if threshold == "otsu":
         thresholds = otsu_threshold_per_image(preds_np)
     else:
         thresholds = [float(threshold)] * len(preds_np)
 
-    # Step 5: Build patch-level results
     results = []
     suppression_logs = []
 
+    # Step 5: Patch-level analysis
     for i, (soft_np, thres) in enumerate(zip(preds_np, thresholds)):
         soft = torch.tensor(soft_np)
         binary = (soft > thres).float()
@@ -433,7 +272,7 @@ def generate_inference_report_batch(
         })
         suppression_logs.append(", ".join(reasons) if suppress else "none")
 
-    # Step 6: Group patch-level results back per image
+    # Step 6: Reconstruct per-image results
     full_softmaps = []
     full_binaries = []
     all_logs = []
@@ -451,7 +290,7 @@ def generate_inference_report_batch(
         all_logs.append(patch_logs)
 
         summary = {
-            "image_path": image_paths[img_idx],
+            "image_index": img_idx,
             "num_patches": end - start,
             "anomalous_patches": sum(r["anomaly_detected"] for r in patch_results),
             "suppressed_patches": sum(r["was_suppressed"] for r in patch_results),
@@ -483,11 +322,8 @@ def visualize_inference_report(report: Dict, max_images: int = 5, patch_size: in
 
     for i in range(num_images):
         print("="*80)
-        print(f"🖼️ Image {i+1}: {summaries[i]['image_path']}")
+        print(f"🖼️ Image {i+1}: {summaries[i]['image_index']}")
         print(f"📊 Summary:")
-        for key, val in summaries[i].items():
-            if key != "image_path":
-                print(f"  - {key.replace('_', ' ').capitalize()}: {val}")
 
         print("\n🧾 Suppression log (per patch):")
         for patch_idx, reason in enumerate(suppression_logs[i]):

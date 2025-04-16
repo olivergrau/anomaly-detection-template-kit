@@ -1,10 +1,8 @@
 # patching_inference.py
 
-import cv2
 import numpy as np
 from typing import List, Tuple
-from pathlib import Path
-from codebase.cropping import crop_fabric_region  # keep this import
+from inference.codebase.cropping import crop_fabric_region  # keep this import
 
 class InferencePatchCreator:
     def __init__(self, patch_size: Tuple[int, int] = (256, 256), crop_offset: int = 100):
@@ -14,19 +12,7 @@ class InferencePatchCreator:
         self.patch_size = patch_size
         self.crop_offset = crop_offset
 
-    def load_and_crop_image(self, path: Path) -> np.ndarray:
-        """
-        Loads a grayscale image and crops the fabric region.
-        """
-        img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-        if img is None:
-            raise ValueError(f"Image could not be read: {path}")
-        
-        cropped = crop_fabric_region(img, crop_offset=self.crop_offset)
-
-        return cropped
-
-    def extract_patches(self, image: np.ndarray) -> List[np.ndarray]:
+    def _extract_patches(self, image: np.ndarray) -> List[np.ndarray]:
         """
         Splits a single image into non-overlapping patches.
         """
@@ -41,14 +27,14 @@ class InferencePatchCreator:
 
         return patches
 
-    def get_patches_from_images(self, image_paths: List[Path]) -> List[np.ndarray]:
+    def get_patches_from_images(self, images: List[np.ndarray]) -> List[np.ndarray]:
         """
         Processes a list of full-size images and returns a flat list of patches.
         """
         all_patches = []
-        for path in image_paths:
-            cropped = self.load_and_crop_image(path)
-            patches = self.extract_patches(cropped)
+        for img in images:
+            cropped = crop_fabric_region(img, crop_offset=self.crop_offset)
+            patches = self._extract_patches(cropped)
             all_patches.extend(patches)
 
         return all_patches

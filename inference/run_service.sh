@@ -1,0 +1,1 @@
+bash -c "export PYTHONPATH=.. && uvicorn main:app --reload"
