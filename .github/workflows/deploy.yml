@@ -33,13 +33,8 @@ jobs:
       shell: bash -l {0}
       run: |
         mlflow run . \
-          -P hydra_overrides="params.model_path=weights/draem_best_auroc_90.pth \
-                              params.image_paths='[test_assets/0020_016_03.png, test_assets/0080_036_01.png]' \
-                              params.threshold=otsu \
-                              params.device=cpu \
-                              params.norm_strategy=minmax \
-                              params.use_mlflow=false \
-                              params.use_wandb=false"
+          -P hydra_overrides="params.model_path=weights/draem_best_auroc_90.pth params.image_paths=[test_assets/0020_016_03.png\,test_assets/0080_036_01.png] params.threshold=otsu params.device=cpu params.norm_strategy=minmax params.use_mlflow=false params.use_wandb=false"
+
 
     - name: 🚀 Push to deploy branch (Render auto-deploy)
       shell: bash -l {0}
