@@ -35,6 +35,7 @@ jobs:
         mlflow run . -P model_path="weights/draem_best_auroc_90.pth" \
                      -P image_paths="[test_assets/0020_016_03.png, test_assets/0080_036_01.png]" \
                      -P threshold="otsu" \
+                     -P device="cpu" \
                      -P norm_strategy="minmax" \
                      -P use_mlflow=false \
                      -P use_wandb=false
