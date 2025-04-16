@@ -1,7 +1,10 @@
 name: draem-inference
-conda_env: environment.yml  # or use requirements_file instead
+conda_env: environment.yml
 
 entry_points:
-  main:    
+  main:
+    parameters:
+      hydra_overrides: {type: str, default: ""}
     command: >
-      bash -c "export PYTHONPATH=.. && python run_inference.py"   
+      export PYTHONPATH=.. &&
+      python run_inference.py {hydra_overrides}
