@@ -32,7 +32,7 @@ jobs:
     - name: 🔁 Run MLflow inference test
       shell: bash -l {0}
       run: |
-        mlflow run . --no-conda \
+        mlflow run . \
           -P model_path="weights/draem_best_auroc_90.pth" \
           -P image_paths="test_assets/0020_016_03.png,test_assets/0080_036_01.png" \
           -P threshold="otsu" \
