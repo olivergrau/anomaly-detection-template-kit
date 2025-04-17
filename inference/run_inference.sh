@@ -1,0 +1,11 @@
+mlflow run . \
+  -P model_path="weights/draem_best_auroc_90.pth" \
+  -P image_paths="test_assets/0020_016_03.png,test_assets/0080_036_01.png" \
+  -P threshold="otsu" \
+  -P device="cpu" \
+  -P norm_strategy="minmax" \
+  -P normalize_input=false \
+  -P use_mlflow=true \
+  -P use_wandb=true \
+  -P show_visuals=false \
+  -P experiment_name="draem_inference_eval"

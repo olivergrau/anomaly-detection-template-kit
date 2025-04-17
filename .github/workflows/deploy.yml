@@ -32,8 +32,14 @@ jobs:
     - name: 🔁 Run MLflow inference test
       shell: bash -l {0}
       run: |
-        mlflow run . \
-          -P hydra_overrides="params.model_path=weights/draem_best_auroc_90.pth params.image_paths=[test_assets/0020_016_03.png\,test_assets/0080_036_01.png] params.threshold=otsu params.device=cpu params.norm_strategy=minmax params.use_mlflow=false params.use_wandb=false"
+        mlflow run . --no-conda \
+          -P model_path="weights/draem_best_auroc_90.pth" \
+          -P image_paths="test_assets/0020_016_03.png,test_assets/0080_036_01.png" \
+          -P threshold="otsu" \
+          -P device="cpu" \
+          -P norm_strategy="minmax" \
+          -P use_mlflow=false \
+          -P use_wandb=false
 
 
     - name: 🚀 Push to deploy branch (Render auto-deploy)

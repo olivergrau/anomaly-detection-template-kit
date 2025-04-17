@@ -4,7 +4,16 @@ conda_env: environment.yml
 entry_points:
   main:
     parameters:
-      hydra_overrides: {type: str, default: ""}
+      model_path:        {type: str}
+      image_paths:       {type: str}
+      device:            {type: str,   default: "cpu"}
+      threshold:         {type: str,   default: "otsu"}
+      norm_strategy:     {type: str,   default: "minmax"}
+      normalize_input:   {type: bool,  default: false}
+      use_mlflow:        {type: bool,  default: false}
+      use_wandb:         {type: bool,  default: false}
+      show_visuals:      {type: bool,  default: false}
+      experiment_name:   {type: str,   default: "draem_inference_eval"}
+
     command: >
-      export PYTHONPATH=.. &&
-      python run_inference.py {hydra_overrides}
+      export PYTHONPATH=.. && python run_inference.py --model_path={model_path} --image_paths={image_paths} --device={device} --threshold={threshold} --norm_strategy={norm_strategy} --normalize_input={normalize_input} --use_mlflow={use_mlflow} --use_wandb={use_wandb} --show_visuals={show_visuals} --experiment_name={experiment_name}
