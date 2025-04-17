@@ -1,8 +1,6 @@
 ﻿import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from pytorch_msssim import ssim
-import torchvision.models as models
 import torch
 
 class DRAEM(nn.Module):
