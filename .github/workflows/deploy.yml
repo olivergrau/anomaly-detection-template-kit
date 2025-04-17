@@ -47,14 +47,13 @@ jobs:
         git config user.email "actions@github.com"
         git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}
 
-    - name: 🚀 Push to deploy branch (Render auto-deploy)
+    - name: 🧹 Push to deploy branch (Render auto-deploy)
       shell: bash -l {0}
       run: |
         git config user.name "GitHub Actions"
-        git config user.email "actions@github.com"
-        git fetch origin deploy || true
-        git fetch origin deploy || true
-        git checkout -B deploy origin/deploy
-        git merge origin/main --no-edit --allow-unrelated-histories
-        git push origin deploy
+        git config user.email "actions@github.com"        
+        git fetch origin
+        git checkout main
+        git checkout -B deploy
+        git push --force origin deploy
 
