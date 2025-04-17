@@ -6,6 +6,7 @@ opencv-python
 pillow
 scikit-learn
 torch
+torchvision
 wandb
 matplotlib
 requests
