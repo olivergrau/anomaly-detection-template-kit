@@ -55,6 +55,6 @@ jobs:
         git fetch origin deploy || true
         git fetch origin deploy || true
         git checkout -B deploy origin/deploy
-        git merge origin/main --no-edit
+        git merge origin/main --no-edit --allow-unrelated-histories
         git push origin deploy
 
