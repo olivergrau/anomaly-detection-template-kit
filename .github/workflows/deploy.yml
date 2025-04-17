@@ -17,12 +17,12 @@ jobs:
     - name: 📥 Checkout Repository
       uses: actions/checkout@v3
 
-    - name: 🐍 Set up Miniconda
-      uses: conda-incubator/setup-miniconda@v2
-      with:
-        environment-file: inference/environment.yml
-        activate-environment: pytorch_env
-        auto-activate-base: false
+    # - name: 🐍 Set up Miniconda
+    #   uses: conda-incubator/setup-miniconda@v2
+    #   with:
+    #     environment-file: inference/environment.yml
+    #     activate-environment: pytorch_env
+    #     auto-activate-base: false
 
     - name: 🧪 Run tests
       shell: bash -l {0}
@@ -41,6 +41,11 @@ jobs:
           -P use_mlflow=false \
           -P use_wandb=false
 
+    - name: 🔐 Configure Git credentials
+      run: |
+        git config user.name "GitHub Actions"
+        git config user.email "actions@github.com"
+        git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}
 
     - name: 🚀 Push to deploy branch (Render auto-deploy)
       shell: bash -l {0}
