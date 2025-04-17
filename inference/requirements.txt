@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+mlflow
+numpy
+opencv-python
+pillow
+scikit-learn
+torch
+wandb
+matplotlib
+requests
