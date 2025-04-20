@@ -4,6 +4,7 @@ from torch.utils.data import Dataset
 from torchvision import transforms
 from PIL import Image, ImageOps  # Import ImageOps for histogram equalization
 import numpy as np
+import torch
 
 class FabricPatchDataset(Dataset):
     def __init__(

@@ -4,14 +4,42 @@ A hands-on, premium-quality notebook series to teach practical anomaly detection
 
 ---
 
+## 📂 Dataset: AITEX Fabric Dataset (AFID)
+
+This notebook series is designed to work with the **AITEX Fabric Dataset (AFID)**, which contains high-resolution fabric images with and without anomalies. These images are ideal for training and evaluating anomaly detection models.
+
+### 🔗 Download the Dataset
+
+The AITEX dataset is **not included** in this package due to potential licensing restrictions.  
+To use it, please download the dataset manually from the official AITEX project page:
+
+👉 [https://www.aitex.es/afid/](https://www.aitex.es/afid/)
+
+> ⚠️ **Important Licensing Note:**  
+> According to the information available on [Kaggle](https://www.kaggle.com/datasets/veeranjaniraju/fabric-anomaly-detection), the AITEX dataset may be subject to a **non-commercial use license**. The official AITEX website does **not explicitly specify** the terms of use.  
+>  
+> Therefore, this notebook series uses the dataset **strictly for educational and research purposes**.  
+> **Please consult the AITEX source directly** to confirm that your intended use complies with any licensing restrictions before applying this material in commercial settings.
+
+---
+
+### 🧰 Dataset Preparation
+
+Once you have downloaded the dataset, follow the instructions in the `notebooks/Dataset Setup.ipynb` notebook to:
+
+- Extract the files to the `data/` folder
+- Organize the subfolders as expected (e.g., `Defect`, `NoDefect`, `Mask`)
+
+---
+
 ## 📚 Notebooks Included
 
 | Notebook | Topic                                          |
 |----------|------------------------------------------------|
-| `1_Autoencoders with PyTorch.ipynb` | Development of a complete autoencoder solution |
-| `2_X.ipynb` | X                                              |
-| `3_Y.ipynb` | Y                                              |
-| `4_Z.ipynb` | Z                                              |
+| `01_vae` | Development of an autoencoder solution |
+| `02_patch_core` | Introducing and trying out PatchCore       |
+| `03_draem` | Complete working solution for AITEX dataset     |
+| `04_mlops` | How to operationalize a fully trained model     |
 
 ---
 
@@ -27,35 +55,7 @@ A hands-on, premium-quality notebook series to teach practical anomaly detection
 
 ## 🚀 Getting Started
 
-```bash
-# Clone this repository
-git clone https://github.com/olivergrau/anomaly-detection-notebook-series.git
-cd anomaly-detection-notebook-series
-
-# Create environment and install dependencies
-conda create -n anomaly-det-env python=3.10
-conda activate anomaly-det-env
-pip install -r requirements.txt
-```
-
----
-
-## 🧩 Dataset Preparation
-
-You’ll need to download and extract the [AITEX Fabric Defect Dataset](https://www.aitex.es/afid/) into the `datasets/` directory.
-
-Use the `dataset_utils/` scripts to:
-- Crop and tile the fabric images
-- Align masks
-- Prepare training and evaluation-ready patches
-
----
-
-## 🏁 Example Entry Point
-
-```bash
-python run_pipeline.py --input datasets/NODefect_images --output processed_patches --size 256
-```
+Please follow the **getting started** secion in `Starting the Journey.ipynb`.
 
 ---
 
@@ -63,7 +63,7 @@ python run_pipeline.py --input datasets/NODefect_images --output processed_patch
 
 This repository is licensed for **educational and personal use only**.  
 Commercial use (e.g. workshops, resale, redistribution) requires a separate license.  
-Contact: [premium-notebooks@grausoft.net]
+Contact: [premium-notebooks@grausoft.com]
 
 ---
 
@@ -71,5 +71,3 @@ Contact: [premium-notebooks@grausoft.net]
 
 Thanks to AITEX for providing the public fabric dataset.  
 Special thanks to the open-source PyTorch community.
-
-```

@@ -30,7 +30,7 @@ for path in image_paths:
     })
 
 # Send batch request
-res = requests.post("http://127.0.0.1:8000/predict/batch", json=requests_batch)
+res = requests.post("https://anomaly-detection-aitex.onrender.com/predict/batch", json=requests_batch)
 
 # Print result
 print(f"✅ Response Status: {res.status_code}")
