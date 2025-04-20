@@ -1,6 +1,6 @@
 # 🧠 Anomaly Detection Notebook Series
 
-A hands-on, premium-quality notebook series to teach practical anomaly detection with Autoencoders, designed for software engineers, SMEs, and data science learners.
+A hands-on, premium-quality notebook series to teach practical anomaly detection with three advanced methods (VAE, PatchCore, DRAEM), designed for software engineers, Machine Learning beginners, and data science learners.
 
 ---
 
@@ -40,16 +40,6 @@ Once you have downloaded the dataset, follow the instructions in the `notebooks/
 | `02_patch_core` | Introducing and trying out PatchCore       |
 | `03_draem` | Complete working solution for AITEX dataset     |
 | `04_mlops` | How to operationalize a fully trained model     |
-
----
-
-## 📦 What's Inside
-
-- ✅ Modular utilities for image + mask preprocessing
-- ✅ Dynamic cropping with pixel-intensity analysis
-- ✅ Reusable PyTorch `Dataset` and `DataLoader` setup
-- ✅ Evaluation framework for defect localization and scoring
-- ✅ Interactive visualizations and intuitive toy examples
 
 ---
 
