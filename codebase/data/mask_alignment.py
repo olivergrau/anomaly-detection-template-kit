@@ -13,8 +13,6 @@ class DefectPatchCreator:
             mask_output_folder: str,
             patch_size: Tuple[int, int] = (256, 256),
             prefix: str = "defect",
-            # Existing functionality: process defect patches as usual.
-            # New optional parameters for intact patches:
             fabric_codes_intact_image_path: Optional[str] = None,
             intact_fabric_codes: Optional[List[str]] = None,
     ):
