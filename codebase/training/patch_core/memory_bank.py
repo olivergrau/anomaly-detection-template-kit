@@ -181,7 +181,7 @@ def extract_memory_bank(feature_extractor, dataloader, device="cuda"):
     with torch.no_grad():
         for images in tqdm(dataloader, desc="Extracting memory bank"):
             images = images.to(device)
-
+            
             # 1. Forward pass → get intermediate feature map
             features = feature_extractor(images)  # [B, C, H, W]
 

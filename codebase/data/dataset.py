@@ -18,7 +18,8 @@ class FabricPatchDataset(Dataset):
             fabric_code: Optional[str] = None,
             use_histogram_equalization: bool = False,
             repeat_3_channels: bool = False,
-            use_fft_transform: bool = False,   # NEW parameter for FFT transform
+            use_fft_transform: bool = False,
+            use_log1p_for_fft: bool = False,
     ):
         """
         PyTorch Dataset for anomaly detection patch images with fabric code filtering.
@@ -43,6 +44,7 @@ class FabricPatchDataset(Dataset):
         self.use_histogram_equalization = use_histogram_equalization
         self.repeat_3_channels = repeat_3_channels
         self.use_fft_transform = use_fft_transform  # store FFT flag
+        self.use_log1p_for_fft = use_log1p_for_fft  # store log1p flag
         
         print(f"Using FFT transform: {self.use_fft_transform}")
 
@@ -128,34 +130,71 @@ class FabricPatchDataset(Dataset):
     
         return transforms.Compose(tfms)
 
-    def _fft_transform(self, tensor_img: torch.Tensor) -> torch.Tensor:
+    def _fft_transform(self, tensor_img: torch.Tensor, apply_log: bool = True) -> torch.Tensor:
         """
         Computes the FFT magnitude spectrum from a tensor image.
-        
-        Args:
-            tensor_img (Tensor): Image tensor of shape [C, H, W]. Expects a grayscale image or 3-channel
-                                   image where the first channel is used.
-                                   
-        Returns:
-            Tensor: FFT magnitude spectrum of shape [1, H, W], normalized to [0, 1].
-        """
-        # Take the first channel as the grayscale representation
-        gray = tensor_img[0]  # shape: [H, W]
 
-        # Compute the 2D FFT
-        fft = torch.fft.fft2(gray)
+        Args:
+            tensor_img (Tensor): Image tensor of shape [C, H, W]. Supports grayscale ([1, H, W]) or RGB ([3, H, W]).
+            apply_log (bool): If True, apply log1p scaling to enhance small magnitude details (useful for visualization).
+                            If False, return raw magnitude spectrum normalized to [0, 1].
+
+        Returns:
+            Tensor: FFT magnitude spectrum of shape [C, H, W], normalized to [0, 1].
+        """
+        assert tensor_img.ndim == 3, f"Expected shape [C, H, W], got {tensor_img.shape}"
+        C, H, W = tensor_img.shape
+        fft_channels = []
+
+        for c in range(C):
+            channel = tensor_img[c]
+
+            # Compute 2D FFT and shift zero-frequency component to center
+            fft = torch.fft.fft2(channel)
+            fft_shifted = torch.fft.fftshift(fft)
+
+            # Compute magnitude
+            magnitude = torch.abs(fft_shifted)
+
+            if apply_log:
+                magnitude = torch.log1p(magnitude)
+
+            # Normalize to [0, 1]
+            norm = (magnitude - magnitude.min()) / (magnitude.max() - magnitude.min() + 1e-8)
+            fft_channels.append(norm)
+
+        return torch.stack(fft_channels, dim=0)  # shape: [C, H, W]
+
+
+
+    # def _fft_transform(self, tensor_img: torch.Tensor) -> torch.Tensor:
+    #     """
+    #     Computes the FFT magnitude spectrum from a tensor image.
         
-        # Shift the zero-frequency component to the center
-        fft_shifted = torch.fft.fftshift(fft)
+    #     Args:
+    #         tensor_img (Tensor): Image tensor of shape [C, H, W]. Expects a grayscale image or 3-channel
+    #                                image where the first channel is used.
+                                   
+    #     Returns:
+    #         Tensor: FFT magnitude spectrum of shape [1, H, W], normalized to [0, 1].
+    #     """
+    #     # Take the first channel as the grayscale representation
+    #     gray = tensor_img[0]  # shape: [H, W]
+
+    #     # Compute the 2D FFT
+    #     fft = torch.fft.fft2(gray)
         
-        # Compute magnitude and apply log scaling
-        magnitude = torch.abs(fft_shifted)
-        magnitude = torch.log1p(magnitude)
+    #     # Shift the zero-frequency component to the center
+    #     fft_shifted = torch.fft.fftshift(fft)
         
-        # Normalize to [0, 1]
-        magnitude = (magnitude - magnitude.min()) / (magnitude.max() - magnitude.min() + 1e-8)
+    #     # Compute magnitude and apply log scaling
+    #     magnitude = torch.abs(fft_shifted)
+    #     magnitude = torch.log1p(magnitude)
         
-        return magnitude.unsqueeze(0)  # [1, H, W]
+    #     # Normalize to [0, 1]
+    #     magnitude = (magnitude - magnitude.min()) / (magnitude.max() - magnitude.min() + 1e-8)
+        
+    #     return magnitude.unsqueeze(0)  # [1, H, W]
 
     def __len__(self):
         return len(self.image_paths)
@@ -169,12 +208,12 @@ class FabricPatchDataset(Dataset):
         x = self.transform_img(img)   # x will be a tensor, typically shape [C, H, W]
         
         # Optionally compute FFT spectra of the image after transform
-        fft_spec = self._fft_transform(x) if self.use_fft_transform else None
+        fft_spec = self._fft_transform(x, self.use_log1p_for_fft) if self.use_fft_transform else None
 
         if self.mode == 'train':
             # For training, return (image, fft) if enabled, else just image.
             if self.use_fft_transform:
-                return x, fft_spec
+                return fft_spec
             else:
                 return x
 
@@ -186,6 +225,6 @@ class FabricPatchDataset(Dataset):
 
         # Return tuple: image, mask, binary label, filename, index, and optionally fft_spec.
         if self.use_fft_transform:
-            return x, y_mask, y_patch, os.path.basename(img_path), idx, fft_spec
+            return fft_spec, y_mask, y_patch, os.path.basename(img_path), idx 
         else:
             return x, y_mask, y_patch, os.path.basename(img_path), idx
