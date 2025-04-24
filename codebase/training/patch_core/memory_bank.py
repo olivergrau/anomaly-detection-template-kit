@@ -3,13 +3,131 @@ from tqdm import tqdm
 import os
 import numpy as np
 import matplotlib.pyplot as plt
-from sklearn.decomposition import PCA
 from sklearn.cluster import KMeans
-
 from sklearn.cluster import MiniBatchKMeans
-import matplotlib.pyplot as plt
-import numpy as np
 import faiss
+from sklearn.decomposition import PCA
+
+def compute_internal_l2_stats(memory_bank: torch.Tensor, sample_size: int = 500):
+    """
+    Computes L2 distances of memory bank patches to all other memory patches.
+    Returns min, mean, max per sample.
+
+    Args:
+        memory_bank: Tensor of shape [N, D]
+        sample_size: How many memory patches to sample (default: 500)
+
+    Returns:
+        A dict with 'min', 'mean', 'max' lists (each of length sample_size)
+    """
+    N = memory_bank.shape[0]
+    assert N > sample_size, "Sample size must be smaller than memory size"
+
+    indices = np.random.choice(N, size=sample_size, replace=False)
+    stats = {"min": [], "mean": [], "max": []}
+
+    for idx in indices:
+        vec = memory_bank[idx].unsqueeze(0)  # [1, D]
+        others = torch.cat([memory_bank[:idx], memory_bank[idx+1:]], dim=0)  # [N-1, D]
+
+        dists = torch.norm(others - vec, dim=1)  # L2 distances to all others
+        stats["min"].append(dists.min().item())
+        stats["mean"].append(dists.mean().item())
+        stats["max"].append(dists.max().item())
+
+    return stats
+
+def compute_l2_to_memory_all_patches(test_patch_vectors: torch.Tensor, memory_bank: torch.Tensor):
+    """
+    Computes the minimum L2 distance from each test patch vector to the memory bank.
+
+    Args:
+        test_patch_vectors: Tensor of shape [N_test, C]  (e.g., [256, 192])
+        memory_bank: Tensor of shape [N_memory, C]       (e.g., [1587200, 192])
+
+    Returns:
+        min_dists: Tensor of shape [N_test] – minimum distance per test patch
+        min_idxs: Tensor of shape [N_test] – index of closest memory patch per test patch
+    """
+    assert test_patch_vectors.ndim == 2
+    assert memory_bank.ndim == 2
+    assert test_patch_vectors.shape[1] == memory_bank.shape[1], \
+        f"Dim mismatch: test {test_patch_vectors.shape} vs memory {memory_bank.shape}"
+
+    # Compute pairwise distances [N_test, N_memory]
+    dists = torch.cdist(test_patch_vectors, memory_bank, p=2)  # expensive, but accurate
+
+    # For each test patch: find min L2 distance to memory bank
+    min_dists, min_idxs = dists.min(dim=1)  # [N_test]
+
+    return min_dists, min_idxs
+
+def plot_test_patch_in_pca_space(memory_bank_flat: torch.Tensor, test_vec: torch.Tensor, pca_model: PCA):
+    """
+    Projects test patch and memory bank into PCA space and visualizes them.
+
+    Args:
+        memory_bank_flat: Tensor [N, D]
+        test_vec: Tensor [1, D]
+        pca_model: Fitted sklearn PCA model
+    """
+    # Transform
+    memory_proj = pca_model.transform(memory_bank_flat.cpu().numpy())
+    test_proj = pca_model.transform(test_vec.cpu().numpy())
+
+    plt.figure(figsize=(8, 6))
+    plt.scatter(memory_proj[:, 0], memory_proj[:, 1], alpha=0.3, label="Memory Bank")
+    plt.scatter(test_proj[:, 0], test_proj[:, 1], color='red', label="Test Patch", edgecolors='k', s=100)
+    plt.xlabel("PC 1")
+    plt.ylabel("PC 2")
+    plt.legend()
+    plt.title("Test Patch in PCA Space")
+    plt.grid(True)
+    plt.show()
+
+def plot_all_test_patches_in_pca_space(memory_bank: torch.Tensor, test_patch_vectors: torch.Tensor):
+    """
+    Projects all test patch vectors and memory bank into PCA space and visualizes them.
+    Test patches are color-coded by their L2 distance to the nearest memory patch.
+    
+    Args:
+        memory_bank: Tensor [N, D]
+        test_patch_vectors: Tensor [M, D]
+    """
+    # Compute distances from test patches to memory bank
+    with torch.no_grad():
+        dists = torch.cdist(test_patch_vectors, memory_bank, p=2)  # [M, N]
+        min_dists, _ = torch.min(dists, dim=1)  # [M]
+
+    # Convert to numpy
+    test_vecs_np = test_patch_vectors.cpu().numpy()
+    memory_np = memory_bank.cpu().numpy()
+    distances_np = min_dists.cpu().numpy()
+
+    # Fit PCA on memory bank
+    pca = PCA(n_components=2)
+    pca.fit(memory_np)
+
+    # Project both memory and test patches
+    memory_proj = pca.transform(memory_np)
+    test_proj = pca.transform(test_vecs_np)
+
+    # Normalize distances for color scale
+    norm_dists = (distances_np - distances_np.min()) / (distances_np.max() - distances_np.min() + 1e-8)
+
+    # Plot
+    plt.figure(figsize=(10, 8))
+    plt.scatter(memory_proj[:, 0], memory_proj[:, 1], alpha=0.2, label="Memory Bank", c='blue', s=10)
+    scatter = plt.scatter(test_proj[:, 0], test_proj[:, 1], c=norm_dists, cmap="hot", s=40, edgecolors='k', linewidths=0.2)
+    
+    plt.xlabel("PC 1")
+    plt.ylabel("PC 2")
+    plt.title("Test Patches in PCA Space (colored by L2 distance)")
+    plt.colorbar(scatter, label="Normalized L2 Distance to Memory Bank")
+    plt.legend()
+    plt.grid(True)
+    plt.tight_layout()
+    plt.show()
 
 def prune_memory_bank_with_faiss_gpu(memory_bank: torch.Tensor, k: int = 10,
                                      mean_thresh: float = 3.0, max_thresh: float = 6.0,

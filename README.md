@@ -1,4 +1,4 @@
-# 🧠 Anomaly Detection Notebook Series
+# Anomaly Detection Notebook Series
 
 A hands-on, premium-quality notebook series to teach practical anomaly detection with three advanced methods (VAE, PatchCore, DRAEM), designed for software engineers, Machine Learning beginners, and data science learners.
 
