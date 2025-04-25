@@ -51,7 +51,8 @@ ANOMALY_FUNCTIONS = {
 }
 
 class AnomalyPipeline:
-    def __init__(self, config_list, max_anomalies_per_sample: int = 3):
+    def __init__(self, config_list, max_anomalies_per_sample: int = 3, sample_uniform: bool = False):
+
         self.configs = config_list
         self.max_anomalies = max_anomalies_per_sample
         self.coverage_buckets = {
@@ -61,8 +62,18 @@ class AnomalyPipeline:
             "large": [cfg for cfg in config_list if cfg.get("coverage_type") == "large"],
         }
         self.total_anomaly_configs = sum(len(cfgs) for cfgs in self.coverage_buckets.values())
+        self.sample_uniform = sample_uniform
 
-    def _sample_target_coverage(self):
+    
+    def _sample_target_coverage_uniform(self):
+        """
+        Test version: samples coverage uniformly between 0.005 and 0.28.
+        No skew toward small or large values.
+        """
+        return random.uniform(0.005, 0.28)
+
+
+    def _sample_target_coverage_beta(self):
         """
         More closely aligned with real test set coverage:
         - 90% of anomalies: sharp right-skewed (mostly < 5%)
@@ -80,7 +91,11 @@ class AnomalyPipeline:
         full_mask = np.zeros_like(image_tensor.squeeze().cpu().numpy(), dtype=np.float32)
 
         total_pixels = full_mask.size
-        target_coverage = self._sample_target_coverage()
+
+        if self.sample_uniform:
+            target_coverage = self._sample_target_coverage_uniform()
+        else:
+            target_coverage = self._sample_target_coverage_beta()
         
         if target_coverage < 0.01:
             bucket = self.coverage_buckets["tiny"]

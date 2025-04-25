@@ -2,6 +2,69 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from skimage.filters import threshold_otsu
+
+def visualize_anomaly_prediction(image, gt_mask, pred_score_map, threshold=0.5, idx=None):
+    """
+    Visualizes original image, ground truth, predicted anomaly map, binary thresholded prediction,
+    and OTSU-based prediction.
+
+    Args:
+        image (Tensor): [1, H, W] or [H, W], normalized in [0, 1]
+        gt_mask (Tensor): [1, H, W] or [H, W], binary ground truth mask
+        pred_score_map (Tensor or np.ndarray): [H, W], raw predicted anomaly scores
+        threshold (float): Threshold to create binary prediction
+        idx (int or None): Optional index for title
+    """
+    image = image.squeeze().cpu().numpy()
+    gt_mask = gt_mask.squeeze().cpu().numpy()
+    score_map = pred_score_map.squeeze()
+    if isinstance(score_map, torch.Tensor):
+        score_map = score_map.cpu().numpy()
+
+    pred_mask_bin = (score_map > threshold).astype(float)
+
+    # --- OTSU threshold ---
+    try:
+        otsu_thresh = threshold_otsu(score_map)
+        pred_mask_otsu = (score_map > otsu_thresh).astype(float)
+    except ValueError:
+        otsu_thresh = None
+        pred_mask_otsu = np.zeros_like(score_map)
+
+    plt.figure(figsize=(15, 4))
+
+    plt.subplot(1, 5, 1)
+    plt.imshow(image, cmap='gray', interpolation='nearest')
+    plt.title(f"Original Image{'' if idx is None else f' #{idx}'}")
+    plt.axis('off')
+
+    plt.subplot(1, 5, 2)
+    plt.imshow(gt_mask, cmap='gray', interpolation='nearest', vmin=0, vmax=1)
+    plt.title("Ground Truth Mask")
+    plt.axis('off')
+
+    plt.subplot(1, 5, 3)
+    plt.imshow(score_map, cmap='inferno', interpolation='nearest')
+    plt.colorbar(fraction=0.046, pad=0.04)
+    plt.title("Predicted Score Map")
+    plt.axis('off')
+
+    plt.subplot(1, 5, 4)
+    plt.imshow(pred_mask_bin, cmap='gray', interpolation='nearest', vmin=0, vmax=1)
+    plt.title(f"Binary Prediction\n(thresh = {threshold:.2f})")
+    plt.axis('off')
+
+    plt.subplot(1, 5, 5)
+    plt.imshow(pred_mask_otsu, cmap='gray', interpolation='nearest', vmin=0, vmax=1)
+    if otsu_thresh is not None:
+        plt.title(f"OTSU Prediction\n(thresh = {otsu_thresh:.3f})")
+    else:
+        plt.title("OTSU Prediction\n(no valid pixels)")
+    plt.axis('off')
+
+    plt.tight_layout()
+    plt.show()
 
 def show_fft_comparison(orig_tensor: torch.Tensor, corrupted_tensor: torch.Tensor):
     """
