@@ -39,6 +39,11 @@ def crop_fabric_region(img_array: np.ndarray, crop_offset=100) -> np.ndarray:
 
 
 def add_border(image: np.ndarray, border_size: int = 2, color: int = 0) -> np.ndarray:
+    """
+    Adds a border around the image.
+    
+    This is only for visualization purposes and does not affect the actual image data.
+    """
     return cv2.copyMakeBorder(
         image, top=border_size, bottom=border_size, left=border_size, right=border_size,
         borderType=cv2.BORDER_CONSTANT, value=color
