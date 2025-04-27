@@ -51,6 +51,8 @@ Please follow the **getting started** secion in `Starting the Journey.ipynb`.
 
 ## 📜 License
 
+See LICENSE.txt for terms of use. Source code is flexible, notebooks are for personal use only.
+
 This repository is licensed for **educational and personal use only**.  
 Commercial use (e.g. workshops, resale, redistribution) requires a separate license.  
 Contact: [premium-notebooks@grausoft.com]
