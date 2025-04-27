@@ -7,9 +7,7 @@ import cv2
 from inference.codebase.preprocess import preprocess_full_images
 import matplotlib.patches as patches
 from typing import List, Union, Optional, Dict, Tuple
-
 from inference.codebase.preprocess import preprocess_full_images
-
 
 # --- Normalization methods ---
 
@@ -72,20 +70,40 @@ def has_large_component(binary: np.ndarray, min_area: int = 50) -> bool:
 
     return False
 
-def get_dominance_ratio(binary: np.ndarray) -> float:
+
+def get_dominance_ratio(
+    binary: np.ndarray
+) -> Tuple[float, float]:
+    """
+    Calculates two things:
+    - Dominance ratio: Largest blob area divided by total detected blob area.
+    - Largest blob to image ratio: Largest blob area divided by full image size.
+
+    Args:
+        binary (np.ndarray): Binary mask (values 0 or 1).
+
+    Returns:
+        Tuple[float, float]: (dominance_ratio, largest_blob_to_image_ratio)
+    """
     binary_uint8 = (binary * 255).astype(np.uint8)
     num_labels, _, stats, _ = cv2.connectedComponentsWithStats(binary_uint8)
 
     if num_labels <= 1:
-        return 0.0
+        return 0.0, 0.0
 
     areas = [stats[i, cv2.CC_STAT_AREA] for i in range(1, num_labels)]
-    total = sum(areas)
+    total_area = sum(areas)
     
-    if total == 0:
-        return 0.0
-    
-    return max(areas) / total
+    if total_area == 0:
+        return 0.0, 0.0
+
+    max_area = max(areas)
+    image_area = binary.shape[0] * binary.shape[1]
+
+    dominance_ratio = max_area / total_area
+    largest_blob_to_image_ratio = max_area / image_area
+
+    return dominance_ratio, largest_blob_to_image_ratio
 
 # --- Inference with normalization + optional Otsu thresholding ---
 
@@ -182,9 +200,9 @@ def generate_inference_report_batch(
     images: List[np.ndarray],
     model,
     device: str = "cuda",
-    normalize_input: bool = False,
+    normalize_input: bool = False, # -1 and 1 instead of 0 and 1d
     threshold: Union[str, float] = "otsu",
-    norm_strategy: str = "percentile",
+    norm_strategy_mask: str = None,
 ) -> Dict:
     """
     Runs inference in batch mode across multiple full-size images (as np.ndarrays),
@@ -213,11 +231,11 @@ def generate_inference_report_batch(
     preds_np = preds.squeeze(1).cpu().numpy()
 
     # Step 3: Normalize softmaps
-    if norm_strategy == "zscore":
+    if norm_strategy_mask == "zscore":
         preds_np = zscore_normalize_per_image(preds_np)
-    elif norm_strategy == "minmax":
+    elif norm_strategy_mask == "minmax":
         preds_np = normalize_per_image(preds_np)
-    elif norm_strategy == "percentile":
+    elif norm_strategy_mask == "percentile":
         preds_np = percentile_normalize_per_image(preds_np)
 
     # Step 4: Compute thresholds
@@ -240,7 +258,7 @@ def generate_inference_report_batch(
         binary_area = binary.sum().item()
         total_pixels = binary.numel()
         anomaly_ratio = binary_area / total_pixels
-        dominance_ratio = get_dominance_ratio(binary.numpy())
+        dominance_ratio, largest_blob_ratio = get_dominance_ratio(binary.numpy())
 
         reasons = []
         if soft_std < 0.03 and soft_range < 0.1:
@@ -251,7 +269,7 @@ def generate_inference_report_batch(
             reasons.append("no_large_component")
         if anomaly_ratio > 0.5:
             reasons.append("high_coverage")
-        if dominance_ratio < 0.6:
+        if dominance_ratio < 0.5:
             reasons.append("low_dominance")
 
         suppress = len(reasons) > 0
@@ -401,5 +419,3 @@ def visualize_inference_report_basic(report: Dict, max_images: int = 5):
 
         plt.tight_layout()
         plt.show()
-
-

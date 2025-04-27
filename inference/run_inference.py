@@ -54,7 +54,7 @@ def main():
         device=args.device,
         normalize_input=args.normalize_input,
         threshold=args.threshold,
-        norm_strategy=args.norm_strategy,
+        norm_strategy_mask=args.norm_strategy,
     )
 
     # === Step 2: MLflow logging ===

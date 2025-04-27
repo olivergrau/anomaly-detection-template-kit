@@ -64,7 +64,7 @@ def test_has_large_component_false(binary_mask_with_small_component):
     assert not has_large_component(binary_mask_with_small_component, min_area=50)
 
 def test_get_dominance_ratio_expected(binary_mask_with_large_component):
-    ratio = get_dominance_ratio(binary_mask_with_large_component)
+    ratio, _ = get_dominance_ratio(binary_mask_with_large_component)
     assert isinstance(ratio, float)
     assert 0 <= ratio <= 1
     assert ratio > 0.9

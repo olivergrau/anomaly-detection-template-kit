@@ -22,7 +22,7 @@ def predict(request: InferenceRequest):
             device="cpu",
             normalize_input=False,
             threshold=request.threshold,
-            norm_strategy=request.norm_strategy,
+            norm_strategy_mask=request.norm_strategy,
         )
 
         summary = report["summary"][0]
@@ -89,7 +89,7 @@ def batched_predict(requests: List[InferenceRequest]):
             device="cpu",
             normalize_input=False,
             threshold=threshold,
-            norm_strategy=norm_strategy,
+            norm_strategy_mask=norm_strategy,
         )
 
         responses = []
