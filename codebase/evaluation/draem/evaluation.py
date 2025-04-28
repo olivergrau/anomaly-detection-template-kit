@@ -1,3 +1,4 @@
+from typing import List
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.metrics import (
@@ -8,6 +9,10 @@ from sklearn.metrics import (
 
 from scipy.ndimage import center_of_mass
 import torch
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix
+import seaborn as sns
+from sklearn.metrics import roc_auc_score, precision_recall_curve, f1_score, accuracy_score, precision_score, recall_score, roc_curve
+import cv2
 
 def predict_soft_masks_from_bin(model, bin_samples, device='cuda'):
     """
@@ -353,7 +358,7 @@ def compute_localization_metrics(preds, gts, threshold=0.5, max_center_distance=
         "total_anomalies": total_anomalies
     }
 
-def evaluate_with_soft_metrics(preds, gts, visualize_curve=True):
+def evaluate_pixel_wise_with_soft_metrics(preds, gts, visualize_curve=True):
     """
     Evaluate segmentation predictions using hard and soft metrics.
 
@@ -412,4 +417,280 @@ def evaluate_with_soft_metrics(preds, gts, visualize_curve=True):
         "AUROC": auroc,
         "BestF1": best_f1,
         "BestThreshold": best_threshold,        
+    }
+
+
+
+def evaluate_image_wise_level(preds_np, labels_np, threshold=0.5, min_area=20, visualize_cm=True):
+    """
+    Evaluate image-level classification based on soft anomaly maps.
+
+    Args:
+        preds_np (np.ndarray): Soft predicted masks [N, H, W], float32 in [0, 1].
+        labels_np (np.ndarray): Ground truth image labels [N], {0: normal, 1: anomaly}.
+        threshold (float): Threshold to binarize soft masks.
+        min_area (int): Minimum number of positive pixels to consider an image anomalous.
+        visualize_cm (bool): Whether to plot confusion matrix.
+
+    Returns:
+        results (dict): Dictionary with image-level Accuracy, Precision, Recall, F1 Score.
+    """
+    N, H, W = preds_np.shape
+
+    # Step 1: Threshold soft masks
+    preds_bin = (preds_np > threshold).astype(np.uint8)
+
+    # Step 2: Count positive pixels per image
+    anomaly_pixel_counts = preds_bin.reshape(N, -1).sum(axis=1)
+
+    # Step 3: Predict image-level anomaly if anomaly pixels > min_area
+    preds_labels = (anomaly_pixel_counts > min_area).astype(np.uint8)
+
+    # Step 4: Compute image-level metrics
+    acc = accuracy_score(labels_np, preds_labels)
+    prec = precision_score(labels_np, preds_labels, zero_division=0)
+    rec = recall_score(labels_np, preds_labels, zero_division=0)
+    f1 = f1_score(labels_np, preds_labels, zero_division=0)
+
+    results = {
+        "ImageAccuracy": acc,
+        "ImagePrecision": prec,
+        "ImageRecall": rec,
+        "ImageF1": f1,
+    }
+
+    # Step 5: Optionally plot confusion matrix
+    if visualize_cm:
+        cm = confusion_matrix(labels_np, preds_labels)
+        plt.figure(figsize=(5, 4))
+        sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', 
+                    xticklabels=["Normal (pred)", "Anomaly (pred)"],
+                    yticklabels=["Normal (true)", "Anomaly (true)"])
+        plt.title("Image-level Confusion Matrix")
+        plt.ylabel("True label")
+        plt.xlabel("Predicted label")
+        plt.tight_layout()
+        plt.show()
+
+    return results
+
+import numpy as np
+from sklearn.metrics import f1_score
+from tqdm.notebook import tqdm
+
+def sweep_threshold_minarea(preds_np, labels_np, 
+                             thresholds=np.linspace(0.2, 0.8, 13), 
+                             min_areas=[0, 10, 20, 30, 40, 50],
+                             verbose=True):
+    """
+    Sweep over multiple thresholds and min_area values to find the best image-level F1 Score.
+
+    Args:
+        preds_np (np.ndarray): Soft predicted masks [N, H, W], float32 in [0, 1].
+        labels_np (np.ndarray): Ground truth image labels [N], {0: normal, 1: anomaly}.
+        thresholds (array-like): List of thresholds to try.
+        min_areas (list): List of min_area values to try.
+        verbose (bool): If True, print the best combination.
+
+    Returns:
+        dict: Best result {'best_threshold', 'best_min_area', 'best_f1', 'results_table'}
+    """
+    results = []
+
+    for th in tqdm(thresholds, desc="Sweeping thresholds"):
+        for area in min_areas:
+            preds_bin = (preds_np > th).astype(np.uint8)
+            anomaly_pixel_counts = preds_bin.reshape(preds_np.shape[0], -1).sum(axis=1)
+            preds_labels = (anomaly_pixel_counts > area).astype(np.uint8)
+
+            f1 = f1_score(labels_np, preds_labels, zero_division=0)
+
+            results.append({
+                'threshold': th,
+                'min_area': area,
+                'f1': f1
+            })
+
+    # Find the best setting
+    best = max(results, key=lambda x: x['f1'])
+
+    if verbose:
+        print(f"🏆 Best F1: {best['f1']:.4f} at threshold={best['threshold']:.2f}, min_area={best['min_area']}")
+
+    return {
+        'best_threshold': best['threshold'],
+        'best_min_area': best['min_area'],
+        'best_f1': best['f1'],
+        'results_table': results
+    }
+
+
+def has_large_component(binary: np.ndarray, min_area: int = 50) -> bool:
+    binary_uint8 = (binary * 255).astype(np.uint8)
+    num_labels, _, stats, _ = cv2.connectedComponentsWithStats(binary_uint8)
+    for i in range(1, num_labels):
+        if stats[i, cv2.CC_STAT_AREA] >= min_area:
+            return True
+    return False
+
+def get_dominance_ratio(binary: np.ndarray) -> float:
+    binary_uint8 = (binary * 255).astype(np.uint8)
+    num_labels, _, stats, _ = cv2.connectedComponentsWithStats(binary_uint8)
+    if num_labels <= 1:
+        return 0.0
+    areas = [stats[i, cv2.CC_STAT_AREA] for i in range(1, num_labels)]
+    total = sum(areas)
+    if total == 0:
+        return 0.0
+    return max(areas) / total
+
+def otsu_threshold_single(softmap: np.ndarray) -> float:
+    softmap_uint8 = (softmap * 255).astype(np.uint8)
+    thresh_val, _ = cv2.threshold(softmap_uint8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    return thresh_val / 255.0
+
+def suppress_softmap_full(
+    softmap, 
+    threshold=0.5, 
+    min_area=20, 
+    min_large_component_area=50, 
+    max_anomaly_ratio=0.5,
+    min_std=0.03, 
+    min_range=0.1,
+    min_dominance_ratio=0.5
+):
+    """
+    Applies full suppression logic to a softmap.
+    """
+    soft_std = np.std(softmap)
+    soft_range = np.percentile(softmap, 90) - np.percentile(softmap, 10)
+    
+    binary = (softmap > threshold).astype(np.uint8)
+    area = np.sum(binary)
+    anomaly_ratio = area / binary.size
+    dominance_ratio = get_dominance_ratio(binary)
+    
+    reasons = []
+    if soft_std < min_std and soft_range < min_range:
+        reasons.append("low_std+narrow_range")
+    if area < min_area:
+        reasons.append("tiny_binary_area")
+    if not has_large_component(binary, min_area=min_large_component_area):
+        reasons.append("no_large_component")
+    if anomaly_ratio > max_anomaly_ratio:
+        reasons.append("high_coverage")
+    if dominance_ratio < min_dominance_ratio:
+        reasons.append("low_dominance")
+
+    if reasons:
+        return np.zeros_like(binary), reasons
+    else:
+        return binary, ["none"]
+
+def evaluate_model_with_suppression(
+    preds_np, gts_np, labels_np, 
+    threshold=0.5,
+    min_area=20,
+    min_large_component_area=50,
+    max_anomaly_ratio=0.5,
+    min_std=0.03,
+    min_range=0.1,
+    min_dominance_ratio=0.5,
+    visualize_curves=True
+):
+    """
+    Evaluate model predictions using pixel-wise and image-level metrics after suppression.
+    Supports Otsu thresholding per sample.
+    """
+    N = preds_np.shape[0]
+    
+    suppressed_binary_masks = []
+    suppression_reasons = []
+
+    for i in range(N):
+        # --- Otsu threshold per image ---
+        if isinstance(threshold, str) and threshold.lower() == "otsu":
+            local_threshold = otsu_threshold_single(preds_np[i])
+        else:
+            local_threshold = threshold
+
+        suppressed_binary, reasons = suppress_softmap_full(
+            preds_np[i], 
+            threshold=local_threshold,
+            min_area=min_area,
+            min_large_component_area=min_large_component_area,
+            max_anomaly_ratio=max_anomaly_ratio,
+            min_std=min_std,
+            min_range=min_range,
+            min_dominance_ratio=min_dominance_ratio
+        )
+        suppressed_binary_masks.append(suppressed_binary)
+        suppression_reasons.append(reasons)
+    
+    suppressed_binary_masks = np.stack(suppressed_binary_masks)
+
+    # ----- PIXEL-WISE EVALUATION -----
+
+    preds_flat = preds_np.reshape(-1)
+    gts_flat = gts_np.reshape(-1).astype(np.uint8)
+
+    try:
+        auroc = roc_auc_score(gts_flat, preds_flat)
+    except:
+        auroc = np.nan
+
+    intersection = np.sum(preds_np * gts_np)
+    soft_dice = 2 * intersection / (np.sum(preds_np) + np.sum(gts_np) + 1e-8)
+
+    try:
+        precision, recall, thresholds = precision_recall_curve(gts_flat, preds_flat)
+        f1_scores = 2 * precision * recall / (precision + recall + 1e-8)
+        best_f1_idx = np.argmax(f1_scores)
+        best_threshold = thresholds[best_f1_idx] if len(thresholds) > 0 else 0.5
+        best_pixel_f1 = f1_scores[best_f1_idx]
+    except:
+        best_pixel_f1 = np.nan
+        best_threshold = 0.5
+
+    if visualize_curves:
+        try:
+            fpr, tpr, _ = roc_curve(gts_flat, preds_flat)
+            plt.figure(figsize=(7,5))
+            plt.plot(fpr, tpr, label=f"ROC curve (AUROC = {auroc:.4f})")
+            plt.plot([0,1], [0,1], linestyle="--", color="gray")
+            plt.xlabel("False Positive Rate")
+            plt.ylabel("True Positive Rate (Recall)")
+            plt.title("Pixel-wise ROC Curve")
+            plt.grid(True)
+            plt.legend()
+            plt.tight_layout()
+            plt.show()
+        except:
+            print("⚠️ Warning: Could not plot ROC curve.")
+
+    # ----- IMAGE-LEVEL EVALUATION -----
+
+    anomaly_pixel_counts = suppressed_binary_masks.reshape(N, -1).sum(axis=1)
+    preds_image_labels = (anomaly_pixel_counts > 0).astype(np.uint8)
+
+    image_acc = accuracy_score(labels_np, preds_image_labels)
+    image_prec = precision_score(labels_np, preds_image_labels, zero_division=0)
+    image_rec = recall_score(labels_np, preds_image_labels, zero_division=0)
+    image_f1 = f1_score(labels_np, preds_image_labels, zero_division=0)
+
+    return {
+        # Pixel-wise
+        "Pixel_AUROC": auroc,
+        "Pixel_SoftDice": soft_dice,
+        "Pixel_BestF1": best_pixel_f1,
+        "Pixel_BestThreshold": best_threshold,
+
+        # Image-level
+        "Image_Accuracy": image_acc,
+        "Image_Precision": image_prec,
+        "Image_Recall": image_rec,
+        "Image_F1": image_f1,
+
+        # Suppression
+        "Suppression_Logs": suppression_reasons
     }
