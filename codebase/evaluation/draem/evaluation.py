@@ -4,7 +4,8 @@ import matplotlib.pyplot as plt
 from sklearn.metrics import (
     roc_auc_score,
     precision_recall_curve,
-    roc_curve
+    roc_curve,
+    f1_score
 )
 
 from scipy.ndimage import center_of_mass
@@ -13,6 +14,7 @@ from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_sc
 import seaborn as sns
 from sklearn.metrics import roc_auc_score, precision_recall_curve, f1_score, accuracy_score, precision_score, recall_score, roc_curve
 import cv2
+from tqdm.notebook import tqdm
 
 def predict_soft_masks_from_bin(model, bin_samples, device='cuda'):
     """
@@ -436,9 +438,16 @@ def evaluate_image_wise_level(preds_np, labels_np, threshold=0.5, min_area=20, v
         results (dict): Dictionary with image-level Accuracy, Precision, Recall, F1 Score.
     """
     N, H, W = preds_np.shape
+    preds_bin = np.zeros((N, H, W), dtype=np.uint8)
 
-    # Step 1: Threshold soft masks
-    preds_bin = (preds_np > threshold).astype(np.uint8)
+    # Step 1: Threshold soft masks (handle Otsu case)
+    for i in range(N):
+        if isinstance(threshold, str) and threshold.lower() == "otsu":
+            local_threshold = otsu_threshold_single(preds_np[i])
+        else:
+            local_threshold = threshold
+
+        preds_bin[i] = (preds_np[i] > local_threshold).astype(np.uint8)
 
     # Step 2: Count positive pixels per image
     anomaly_pixel_counts = preds_bin.reshape(N, -1).sum(axis=1)
@@ -474,9 +483,7 @@ def evaluate_image_wise_level(preds_np, labels_np, threshold=0.5, min_area=20, v
 
     return results
 
-import numpy as np
-from sklearn.metrics import f1_score
-from tqdm.notebook import tqdm
+
 
 def sweep_threshold_minarea(preds_np, labels_np, 
                              thresholds=np.linspace(0.2, 0.8, 13), 

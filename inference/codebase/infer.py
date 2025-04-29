@@ -203,6 +203,12 @@ def generate_inference_report_batch(
     normalize_input: bool = False, # -1 and 1 instead of 0 and 1d
     threshold: Union[str, float] = "otsu",
     norm_strategy_mask: str = None,
+    min_large_component_area=20,
+    max_anomaly_ratio=0.5,
+    min_std=0.01,
+    min_range=0.1,
+    min_dominance_ratio=0.3,
+    min_area=20
 ) -> Dict:
     """
     Runs inference in batch mode across multiple full-size images (as np.ndarrays),
@@ -258,18 +264,18 @@ def generate_inference_report_batch(
         binary_area = binary.sum().item()
         total_pixels = binary.numel()
         anomaly_ratio = binary_area / total_pixels
-        dominance_ratio, largest_blob_ratio = get_dominance_ratio(binary.numpy())
+        dominance_ratio, _ = get_dominance_ratio(binary.numpy())
 
         reasons = []
-        if soft_std < 0.03 and soft_range < 0.1:
+        if soft_std < min_std and soft_range < min_range:
             reasons.append("low_std+narrow_range")
-        if binary_area < 20:
+        if binary_area < min_area:
             reasons.append("tiny_binary_area")
-        if not has_large_component(binary.numpy(), min_area=50):
+        if not has_large_component(binary.numpy(), min_area=min_large_component_area):
             reasons.append("no_large_component")
-        if anomaly_ratio > 0.5:
+        if anomaly_ratio > max_anomaly_ratio:
             reasons.append("high_coverage")
-        if dominance_ratio < 0.5:
+        if dominance_ratio < min_dominance_ratio:
             reasons.append("low_dominance")
 
         suppress = len(reasons) > 0
@@ -325,11 +331,16 @@ def generate_inference_report_batch(
         "summary": summaries
     }
 
-
-def visualize_inference_report(report: Dict, max_images: int = 5, patch_size: int = 256):
+def visualize_inference_report(report: Dict, original_images: List[np.ndarray], max_images: int = 5, patch_size: int = 256):
     """
-    Displays stitched softmaps, binary masks, summaries, and suppression logs,
-    including colored overlays for suppressed (red) and true positive (green) patches.
+    Displays original images (wide above), stitched softmaps, binary masks, and suppression logs,
+    with colored overlays for suppressed (red) and accepted (green) patches.
+
+    Args:
+        report (dict): Output from generate_inference_report_batch
+        original_images (List[np.ndarray]): List of original full-size input images [N, H, W]
+        max_images (int): Max number of images to display
+        patch_size (int): Width of each patch (used for overlay box placement)
     """
     softmaps = report["softmaps"]
     binary_masks = report["binary_masks"]
@@ -339,29 +350,38 @@ def visualize_inference_report(report: Dict, max_images: int = 5, patch_size: in
     num_images = min(len(softmaps), max_images)
 
     for i in range(num_images):
-        print("="*80)
+        print("="*100)
         print(f"🖼️ Image {i+1}: {summaries[i]['image_index']}")
         print(f"📊 Summary:")
 
         print("\n🧾 Suppression log (per patch):")
         for patch_idx, reason in enumerate(suppression_logs[i]):
             print(f"  Patch {patch_idx+1:02d}: {reason}")
-        print("="*80)
+        print("="*100)
 
-        # Visual display
-        fig, axs = plt.subplots(1, 2, figsize=(18, 5))
+        # Create 2-row layout: 1 full-width image above, 2 side-by-side below
+        fig = plt.figure(figsize=(20, 8))
+        gs = fig.add_gridspec(2, 2, height_ratios=[1, 2])
 
-        # Softmap
-        axs[0].imshow(softmaps[i], cmap="hot")
-        axs[0].set_title("Stitched Anomaly Score Map")
-        axs[0].axis("off")
+        # Top row: full-width original image
+        ax0 = fig.add_subplot(gs[0, :])
+        ax0.imshow(original_images[i], cmap="gray")
+        ax0.set_title("Original Input Image", fontsize=14)
+        ax0.axis("off")
 
-        # Binary mask
-        axs[1].imshow(binary_masks[i], cmap="gray")
-        axs[1].set_title("Stitched Binary Mask")
-        axs[1].axis("off")
+        # Bottom left: softmap
+        ax1 = fig.add_subplot(gs[1, 0])
+        ax1.imshow(softmaps[i], cmap="hot")
+        ax1.set_title("Stitched Anomaly Score Map", fontsize=14)
+        ax1.axis("off")
 
-        # Overlays on both images
+        # Bottom right: binary mask
+        ax2 = fig.add_subplot(gs[1, 1])
+        ax2.imshow(binary_masks[i], cmap="gray")
+        ax2.set_title("Stitched Binary Mask", fontsize=14)
+        ax2.axis("off")
+
+        # Overlay rectangles on softmap and binary mask
         num_patches = len(suppression_logs[i])
         for p_idx in range(num_patches):
             x = p_idx * patch_size
@@ -373,13 +393,68 @@ def visualize_inference_report(report: Dict, max_images: int = 5, patch_size: in
                 rect_color = "lime"  # accepted anomaly
 
             if rect_color:
-                for ax in axs:
+                for ax in [ax1, ax2]:  # overlay on softmap + binary
                     rect = patches.Rectangle((x, 0), patch_size, patch_size,
                                              linewidth=2, edgecolor=rect_color, facecolor='none')
                     ax.add_patch(rect)
 
         plt.tight_layout()
         plt.show()
+
+# def visualize_inference_report(report: Dict, max_images: int = 5, patch_size: int = 256):
+#     """
+#     Displays stitched softmaps, binary masks, summaries, and suppression logs,
+#     including colored overlays for suppressed (red) and true positive (green) patches.
+#     """
+#     softmaps = report["softmaps"]
+#     binary_masks = report["binary_masks"]
+#     suppression_logs = report["suppression_logs"]
+#     summaries = report["summary"]
+
+#     num_images = min(len(softmaps), max_images)
+
+#     for i in range(num_images):
+#         print("="*80)
+#         print(f"🖼️ Image {i+1}: {summaries[i]['image_index']}")
+#         print(f"📊 Summary:")
+
+#         print("\n🧾 Suppression log (per patch):")
+#         for patch_idx, reason in enumerate(suppression_logs[i]):
+#             print(f"  Patch {patch_idx+1:02d}: {reason}")
+#         print("="*80)
+
+#         # Visual display
+#         fig, axs = plt.subplots(1, 2, figsize=(18, 5))
+
+#         # Softmap
+#         axs[0].imshow(softmaps[i], cmap="hot")
+#         axs[0].set_title("Stitched Anomaly Score Map")
+#         axs[0].axis("off")
+
+#         # Binary mask
+#         axs[1].imshow(binary_masks[i], cmap="gray")
+#         axs[1].set_title("Stitched Binary Mask")
+#         axs[1].axis("off")
+
+#         # Overlays on both images
+#         num_patches = len(suppression_logs[i])
+#         for p_idx in range(num_patches):
+#             x = p_idx * patch_size
+#             rect_color = None
+
+#             if "none" not in suppression_logs[i][p_idx]:
+#                 rect_color = "red"  # suppressed
+#             elif report["summary"][i]["anomalous_patches"] > 0:
+#                 rect_color = "lime"  # accepted anomaly
+
+#             if rect_color:
+#                 for ax in axs:
+#                     rect = patches.Rectangle((x, 0), patch_size, patch_size,
+#                                              linewidth=2, edgecolor=rect_color, facecolor='none')
+#                     ax.add_patch(rect)
+
+#         plt.tight_layout()
+#         plt.show()
 
 
 def visualize_inference_report_basic(report: Dict, max_images: int = 5):
