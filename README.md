@@ -1,65 +1,102 @@
-# Anomaly Detection Notebook Series
+# Anomaly Detection Template Kit
 
-A hands-on, premium-quality notebook series to teach practical anomaly detection with three advanced methods (VAE, PatchCore, DRAEM), designed for software engineers, Machine Learning beginners, and data science learners.
+This is a production-ready, modular AI Template Kit for building anomaly detection systems in repetitive visual domains such as textiles, surfaces, or materials.  
+It includes full implementations of three advanced deep learning methods — VAE, PatchCore, and DRAEM — designed to help you move quickly from experimentation to deployment.
+
+While everything is thoroughly documented in Jupyter Notebooks to support learning and understanding, the primary goal is **practical use in real-world scenarios** — not just academic exploration.
+
+---
+
+## 📦 What’s Included
+
+✔️ Complete model implementations:
+- Variational Autoencoders (VAE)
+- PatchCore (with customizable feature extractors)
+- DRAEM (reconstruction-based segmentation)
+
+✔️ Deployment & MLOps:
+- Inference-ready
+- REST API via FastAPI
+- MLflow tracking + Render CI/CD pipeline
+
+✔️ Jupyter Notebooks:
+- Step-by-step workflows for training, evaluation, and deployment
+- Visualizations, loss design strategies, augmentation methods
+- Modular codebase with reusability in mind
+
+✔️ Source Code:
+- Fully modular Python code in `codebase/` and `inference/`
+- Usable independently of the notebooks
+- Designed for adaptation to your own datasets and environments
 
 ---
 
 ## 📂 Dataset: AITEX Fabric Dataset (AFID)
 
-This notebook series is designed to work with the **AITEX Fabric Dataset (AFID)**, which contains high-resolution fabric images with and without anomalies. These images are ideal for training and evaluating anomaly detection models.
+This kit is tailored to the **AITEX Fabric Dataset**, which includes high-resolution grayscale images of fabric rolls, both with and without defects — ideal for testing real-world anomaly detection pipelines.
 
 ### 🔗 Download the Dataset
 
-The AITEX dataset is **not included** in this package due to potential licensing restrictions.  
-To use it, please download the dataset manually from the official AITEX project page:
+Due to licensing restrictions, the dataset is **not included**.
 
-👉 [https://www.aitex.es/afid/](https://www.aitex.es/afid/)
+👉 Download from: [https://www.aitex.es/afid/](https://www.aitex.es/afid/)
 
 > ⚠️ **Important Licensing Note:**  
-> According to the information available on [Kaggle](https://www.kaggle.com/datasets/veeranjaniraju/fabric-anomaly-detection), the AITEX dataset may be subject to a **non-commercial use license**. The official AITEX website does **not explicitly specify** the terms of use.  
->  
-> Therefore, this notebook series uses the dataset **strictly for educational and research purposes**.  
-> **Please consult the AITEX source directly** to confirm that your intended use complies with any licensing restrictions before applying this material in commercial settings.
+> The AITEX dataset may be subject to a **non-commercial use license**.  
+> This kit uses it **strictly for educational and evaluation purposes**.  
+> Please verify that your intended use complies with AITEX's licensing before applying it in a commercial setting.
 
 ---
 
 ### 🧰 Dataset Preparation
 
-Once you have downloaded the dataset, follow the instructions in the `notebooks/Dataset Setup.ipynb` notebook to:
+After downloading, follow the steps in `notebooks/00_Dataset_Setup.ipynb`:
 
-- Extract the files to the `data/` folder
-- Organize the subfolders as expected (e.g., `Defect`, `NoDefect`, `Mask`)
+- Extract the dataset into the `data/` folder
+- Ensure subfolders match expected structure: `Defect/`, `NoDefect/`, `Mask/`
 
 ---
 
-## 📚 Notebooks Included
+## 📚 Notebook Overview
 
-| Notebook | Topic                                          |
-|----------|------------------------------------------------|
-| `01_vae` | Development of an autoencoder solution |
-| `02_patch_core` | Introducing and trying out PatchCore       |
-| `03_draem` | Complete working solution for AITEX dataset     |
-| `04_mlops` | How to operationalize a fully trained model     |
+| Notebook File                           | Description                                    |
+|----------------------------------------|------------------------------------------------|
+| `Kit_Introduction_and_Usage_Guide`  | How this kit works, setup instructions         |
+| `01_vae`                               | Autoencoder-based anomaly detection            |
+| `02_patch_core`                        | Efficient one-class anomaly detection          |
+| `03_draem`                             | Reconstruction-based segmentation              |
+| `04_mlops`                             | Model deployment with FastAPI and MLflow       |
+| `Next_Steps_and_Recommendations`    | How to extend and adapt this kit               |
 
 ---
 
 ## 🚀 Getting Started
 
-Please follow the **getting started** secion in `Starting the Journey.ipynb`.
+Begin with `Kit Introduction and Usage Guide.ipynb`, which walks you through:
+
+- Environment setup
+- Dataset download and preparation
+- Project structure and customization tips
+
+GPU support is recommended for training and inference.
 
 ---
 
 ## 📜 License
 
-See LICENSE.txt for terms of use. Source code is flexible, notebooks are for personal use only.
+See `LICENSE.txt` for full license terms.
 
-This repository is licensed for **educational and personal use only**.  
-Commercial use (e.g. workshops, resale, redistribution) requires a separate license.  
-Contact: [premium-notebooks@grausoft.com]
+- ✅ Source code is provided for personal and internal organizational use.
+- ❌ Notebooks are licensed for **personal, non-commercial use only**.
+- 🔒 Redistribution, resale, or derivative educational use is prohibited.
+
+For commercial licensing or integration into a workshop or product, contact:  
+📩 [premium-notebooks@grausoft.com]
 
 ---
 
 ## 🙌 Acknowledgments
 
-Thanks to AITEX for providing the public fabric dataset.  
-Special thanks to the open-source PyTorch community.
+This kit builds on the open-source PyTorch ecosystem and relies on the public AITEX dataset for realistic benchmarking.
+
+Special thanks to the PyTorch and anomaly detection research communities.

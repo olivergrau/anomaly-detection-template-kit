@@ -10,6 +10,25 @@
             "request": "launch",
             "program": "${file}",
             "console": "integratedTerminal"
-        }
+        },
+        {
+            "name": "🔍 Run DRAEM Inference",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/inference/run_inference.py",
+            "console": "integratedTerminal",
+            "args": [
+              "--model_path", "weights/draem_best_auroc_90.pth",
+              "--image_paths", "test_assets/0020_016_03.png,test_assets/0080_036_01.png",
+              "--device", "cpu",
+              "--threshold", "otsu",
+              "--norm_strategy", "minmax",
+              "--normalize_input", "true",
+              "--use_mlflow", "false",
+              "--use_wandb", "false",
+              "--show_visuals", "true",
+              "--experiment_name", "vscode_debug"
+            ]
+          }
     ]
 }

@@ -16,8 +16,7 @@ payload = {
     "include_patch_results": True
 }
 
-# http://127.0.0.1:8000/predict
-# https://anomaly-detection-aitex.onrender.com
+
 res = requests.post("https://anomaly-detection-aitex.onrender.com/predict", json=payload)
 print(res.status_code)
 print(res.json())
